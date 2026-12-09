@@ -1,0 +1,8 @@
+# Canal WhatsApp
+Referência oficial: https://developers.facebook.com/docs/whatsapp/ . Confirmar versão Graph, políticas, preços, templates e requisitos de cadastro antes de homologar. Usar número de teste primeiro; avaliar migração/coexistência do número comercial com a Meta, sem presumir suporte.
+
+GET webhook: validar verify token e devolver challenge conforme contrato. POST: verificar X-Hub-Signature-256 sobre bytes originais com app secret e comparação em tempo constante; rejeitar inválidos. Resolver tenant pelo phone_number_id cadastrado, nunca por campo fornecido pelo cliente web. Persistir evento/inbox antes de responder 2xx; em falha retornar erro para retry. Processar mensagens e status separadamente; deduplicar IDs externos com constraints. Eventos fora de ordem não devem regredir status. Desconhecidos vão para diagnóstico sem conteúdo sensível em logs.
+
+Envio: outbox transacional, worker com limites e backoff, registrar ID Meta e estados queued/sent/delivered/read/failed/unknown. Timeout após envio pode ser ambíguo: não repetir cegamente; reconciliar ou encaminhar revisão. Respeitar janela de atendimento de 24h e templates aprovados quando exigidos, inclusive envio humano; validar consentimento para mensagens iniciadas pela empresa. Sem campanhas no MVP.
+
+Mídia: buscar apenas por identificador oficial e endpoints permitidos; limitar bytes, tempo e MIME real, quarentena, antivírus e armazenamento privado. Não confiar em nome de arquivo ou URL arbitrária. Transcrição opcional; falha gera encaminhamento humano. Simulador local deve reproduzir webhook, duplicatas, status, falhas, janela e mídia fictícia sem contato com Meta.

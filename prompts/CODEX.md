@@ -1,0 +1,2 @@
+# Prompt de revisão
+Revise o diff e contratos da fase aprovada. Procure falhas de autorização, isolamento, corrida handoff/envio, idempotência, retry ambíguo, migrações, logs sensíveis e recuperação. Execute testes existentes e adicione regressões reproduzíveis. Classifique achados por severidade com arquivo/linha, impacto e correção. Não altere escopo ou faça deploy sem autorização. Reporte testes não executados e riscos residuais.

@@ -1,0 +1,4 @@
+# Descoberta com Elton
+Confirmar: número atual e elegibilidade coexistência; titularidade WABA; volume por hora/dia e sazonalidade; atendentes, turnos e departamentos; tipos de pedidos; catálogo e fichas; exemplos anonimizados; ERP e API; regras de preço/prazo; SLA; infraestrutura, rede e backups; política de retenção e acesso; consentimento marketing; responsáveis por incidentes e aceite. Mapear AS-IS e TO-BE em visita. Não assumir que a empresa já usa qualquer ERP específico.
+
+Decisões pendentes: provedor LLM e residência dos dados; contrato Maia RAG; versão Graph API; frontend definitivo; OIDC/contas locais; armazenamento; dimensionamento; licenciamento; preço comercial; elegibilidade coexistência; política de retenção; metas SLA. Registrar proprietário, prazo, alternativas e evidência em ADR. Piloto com número de teste e conjunto de atendimentos anonimizados; critérios de aceite assinados antes de produção.

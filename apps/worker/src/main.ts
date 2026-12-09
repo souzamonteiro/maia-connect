@@ -1,0 +1,60 @@
+import { OllamaGateway } from '@maia/llm';
+import { createLogger } from '@maia/observability';
+import { runMigrations, SqliteDatabase } from '@maia/persistence';
+import { PollingWorker } from './worker.js';
+
+const logger = createLogger('maia-worker');
+const sqlitePath = process.env.SQLITE_PATH ?? './data/maia-connect.sqlite';
+const pollIntervalMs = Number(process.env.WORKER_POLL_MS ?? 250);
+const llmProvider = process.env.LLM_PROVIDER ?? 'disabled';
+const ollamaBaseUrl = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
+const ollamaModel = process.env.OLLAMA_MODEL ?? 'qwen2.5:3b';
+const ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS ?? 20000);
+const ollamaMaxTokens = Number(process.env.OLLAMA_MAX_TOKENS ?? 512);
+
+const sqlite = new SqliteDatabase({ path: sqlitePath });
+runMigrations(sqlite);
+
+const llm =
+  llmProvider === 'ollama'
+    ? new OllamaGateway({
+        baseUrl: ollamaBaseUrl,
+        model: ollamaModel,
+        timeoutMs: ollamaTimeoutMs,
+        maxTokens: ollamaMaxTokens
+      })
+    : undefined;
+
+const worker = new PollingWorker(sqlite, { ...(llm ? { llm } : {}) });
+logger.info(
+  {
+    workerId: worker.workerId,
+    llmProvider,
+    ollamaModel: llmProvider === 'ollama' ? ollamaModel : null
+  },
+  'Worker started in SQLite polling mode'
+);
+
+let stopped = false;
+let runningTick = false;
+
+const timer = setInterval(async () => {
+  if (stopped || runningTick) return;
+  runningTick = true;
+  try {
+    await worker.tickAsync();
+  } catch (err) {
+    logger.error({ err }, 'Worker tick failed');
+  } finally {
+    runningTick = false;
+  }
+}, pollIntervalMs);
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    stopped = true;
+    clearInterval(timer);
+    sqlite.close();
+    process.exit(0);
+  });
+}

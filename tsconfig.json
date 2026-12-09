@@ -1,0 +1,14 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/domain" },
+    { "path": "packages/contracts" },
+    { "path": "packages/observability" },
+    { "path": "packages/persistence" },
+    { "path": "packages/identity" },
+    { "path": "packages/llm" },
+    { "path": "packages/simulator" },
+    { "path": "apps/api" },
+    { "path": "apps/worker" }
+  ]
+}

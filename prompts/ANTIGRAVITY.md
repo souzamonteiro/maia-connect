@@ -1,0 +1,2 @@
+# Prompt inicial
+Leia README, AGENTS e documentação normativa integralmente. Apresente análise crítica e plano F0/F1, dependências, migrações, ameaças, testes e gates. Não implemente antes da aprovação. Priorize simulador, tenant e identidade. Não avance fases, não envie mensagens reais. Registre evidências e limitações; não declare homologação por compilação. Ao fim, entregue PR revisável e aguarde.

@@ -1,0 +1,503 @@
+import { randomUUID } from 'node:crypto';
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { createProblemDetails } from '@maia/contracts';
+import {
+  DomainError,
+  UnauthorizedError,
+  ValidationError,
+  type ConversationState,
+  type PermissionAction
+} from '@maia/domain';
+import { IdentityService, type AuthContext } from '@maia/identity';
+import { createLogger } from '@maia/observability';
+import {
+  AuditRepository,
+  ChannelRepository,
+  ConversationRepository,
+  InboxOutboxRepository,
+  type SqliteDatabase
+} from '@maia/persistence';
+import { LocalSimulatorService } from '@maia/simulator';
+import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_JS } from './console.js';
+
+export const SESSION_COOKIE_NAME = 'maia_session';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    auth?: AuthContext;
+    correlationId: string;
+  }
+}
+
+export interface BuildAppOptions {
+  sqlite: SqliteDatabase;
+  whatsappMode?: 'simulator' | 'whatsapp';
+  cookieSecure?: boolean;
+  sessionTtlSeconds?: number;
+}
+
+export async function buildApp(options: BuildAppOptions) {
+  const logger = createLogger('maia-api');
+  const app = Fastify({ loggerInstance: logger, trustProxy: false });
+
+  const whatsappMode = options.whatsappMode ?? 'simulator';
+  const cookieSecure = options.cookieSecure ?? false;
+
+  const identity = new IdentityService(options.sqlite, options.sessionTtlSeconds ?? 28800);
+  const auditRepo = new AuditRepository(options.sqlite);
+  const channelRepo = new ChannelRepository(options.sqlite);
+  const convRepo = new ConversationRepository(options.sqlite);
+  const inboxOutboxRepo = new InboxOutboxRepository(options.sqlite);
+  const simulator = new LocalSimulatorService(options.sqlite);
+
+  await app.register(cookie);
+  await app.register(helmet, { contentSecurityPolicy: true });
+  await app.register(rateLimit, { max: 200, timeWindow: '1 minute' });
+
+  app.addHook('onRequest', async (request) => {
+    const headerVal = request.headers['x-correlation-id'];
+    request.correlationId =
+      typeof headerVal === 'string' && headerVal.length > 0 ? headerVal : randomUUID();
+  });
+
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof DomainError) {
+      const problem = createProblemDetails({
+        status: error.statusCode,
+        title: error.name,
+        detail: error.message,
+        code: error.code,
+        instance: request.url,
+        correlationId: request.correlationId
+      });
+      return reply.status(error.statusCode).type('application/problem+json').send(problem);
+    }
+
+    const fastifyErr = error as { statusCode?: number; message?: string };
+    const status = fastifyErr.statusCode && fastifyErr.statusCode >= 400 ? fastifyErr.statusCode : 500;
+    if (status >= 500) {
+      request.log.error({ err: error, correlationId: request.correlationId }, 'Unhandled error');
+    }
+    const problem = createProblemDetails({
+      status,
+      title: status >= 500 ? 'Internal Server Error' : 'Bad Request',
+      detail: status >= 500 ? 'An unexpected error occurred' : (fastifyErr.message ?? 'Invalid request'),
+      code: status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST',
+      instance: request.url,
+      correlationId: request.correlationId
+    });
+    return reply.status(status).type('application/problem+json').send(problem);
+  });
+
+  function requireAuth(request: FastifyRequest, action?: PermissionAction): AuthContext {
+    const token = request.cookies[SESSION_COOKIE_NAME];
+    if (!token) {
+      throw new UnauthorizedError('Authentication required', 'UNAUTHORIZED');
+    }
+    const ctx = identity.authenticateSession(token);
+    request.auth = ctx;
+    if (action) {
+      try {
+        identity.assertPermission(ctx, action);
+      } catch (err) {
+        auditRepo.append({
+          tenantId: ctx.tenantId,
+          actorUserId: ctx.userId,
+          action,
+          resourceType: 'rbac',
+          resourceId: null,
+          result: 'deny',
+          correlationId: request.correlationId
+        });
+        throw err;
+      }
+    }
+    return ctx;
+  }
+
+  function requireIdempotencyKey(request: FastifyRequest): string {
+    const key = request.headers['idempotency-key'];
+    if (typeof key !== 'string' || key.trim().length === 0 || key.length > 128) {
+      throw new ValidationError('Idempotency-Key header is required', 'MISSING_IDEMPOTENCY_KEY');
+    }
+    return key.trim();
+  }
+
+  function executeIdempotent<T>(
+    tenantId: string,
+    scope: string,
+    key: string,
+    reply: FastifyReply,
+    fn: () => { statusCode: number; body: T }
+  ): FastifyReply {
+    const existing = options.sqlite.db
+      .prepare(
+        `SELECT status_code, response_json FROM idempotency_keys
+         WHERE tenant_id = ? AND scope = ? AND idempotency_key = ?`
+      )
+      .get(tenantId, scope, key) as { status_code: number; response_json: string } | undefined;
+
+    if (existing) {
+      return reply.status(existing.status_code).send(JSON.parse(existing.response_json));
+    }
+
+    const result = fn();
+    options.sqlite.db
+      .prepare(
+        `INSERT INTO idempotency_keys (tenant_id, scope, idempotency_key, status_code, response_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(tenant_id, scope, idempotency_key) DO NOTHING`
+      )
+      .run(
+        tenantId,
+        scope,
+        key,
+        result.statusCode,
+        JSON.stringify(result.body),
+        new Date().toISOString()
+      );
+    return reply.status(result.statusCode).send(result.body);
+  }
+
+  // Health probes
+  app.get('/health/live', async () => ({ status: 'ok' }));
+
+  if (whatsappMode === 'simulator') {
+    app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(CONSOLE_HTML));
+    app.get('/console.css', async (_request, reply) => reply.type('text/css; charset=utf-8').send(CONSOLE_CSS));
+    app.get('/console.js', async (_request, reply) => reply.type('application/javascript; charset=utf-8').send(CONSOLE_JS));
+  }
+
+  app.get('/health/ready', async (_request, reply) => {
+    const dbOk = options.sqlite.ping();
+    if (!dbOk) {
+      return reply.status(503).send({ status: 'unavailable', db: false });
+    }
+    return { status: 'ok', db: true, mode: whatsappMode };
+  });
+
+  // Auth routes
+  app.post('/v1/auth/login', async (request, reply) => {
+    const body = request.body as { email?: string; password?: string; tenant_slug?: string } | null;
+    if (!body?.email || !body?.password || !body?.tenant_slug) {
+      throw new ValidationError('email, password, and tenant_slug are required');
+    }
+    const { rawToken, context, expiresAt } = await identity.login({
+      email: body.email,
+      password: body.password,
+      tenantSlug: body.tenant_slug
+    });
+
+    auditRepo.append({
+      tenantId: context.tenantId,
+      actorUserId: context.userId,
+      action: 'auth:login',
+      resourceType: 'session',
+      resourceId: context.sessionId,
+      result: 'success',
+      correlationId: request.correlationId
+    });
+
+    reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
+      httpOnly: true,
+      secure: cookieSecure,
+      sameSite: 'lax',
+      path: '/',
+      expires: new Date(expiresAt)
+    });
+
+    return {
+      user_id: context.userId,
+      tenant_id: context.tenantId,
+      role: context.role,
+      department: context.department,
+      email: context.email,
+      display_name: context.displayName
+    };
+  });
+
+  app.post('/v1/auth/logout', async (request, reply) => {
+    const token = request.cookies[SESSION_COOKIE_NAME];
+    if (token) {
+      try {
+        const ctx = identity.authenticateSession(token);
+        identity.revokeSession(ctx.sessionId);
+        auditRepo.append({
+          tenantId: ctx.tenantId,
+          actorUserId: ctx.userId,
+          action: 'auth:logout',
+          resourceType: 'session',
+          resourceId: ctx.sessionId,
+          result: 'success',
+          correlationId: request.correlationId
+        });
+      } catch {
+        // Session already invalid/expired; still clear cookie
+      }
+    }
+    reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    return { ok: true };
+  });
+
+  app.get('/v1/auth/me', async (request) => {
+    const ctx = requireAuth(request);
+    return {
+      user_id: ctx.userId,
+      tenant_id: ctx.tenantId,
+      role: ctx.role,
+      department: ctx.department,
+      email: ctx.email,
+      display_name: ctx.displayName
+    };
+  });
+
+  // Channels
+  app.get('/v1/channels', async (request) => {
+    const ctx = requireAuth(request, 'channel:read');
+    return { items: channelRepo.listByTenant(ctx.tenantId) };
+  });
+
+  // Conversations
+  app.get('/v1/conversations', async (request) => {
+    const ctx = requireAuth(request, 'conversation:read');
+    const query = request.query as { state?: ConversationState; limit?: string };
+    const limit = query.limit ? Number(query.limit) : 50;
+    return { items: convRepo.listByTenant(ctx.tenantId, query.state, limit) };
+  });
+
+  app.get('/v1/conversations/:id/messages', async (request) => {
+    const ctx = requireAuth(request, 'conversation:read');
+    const params = request.params as { id: string };
+    const query = request.query as { after?: string };
+    const afterSeq = query.after ? Number(query.after) : 0;
+    return { items: convRepo.listMessages(ctx.tenantId, params.id, afterSeq) };
+  });
+
+  app.post('/v1/conversations/:id/claim', async (request, reply) => {
+    const ctx = requireAuth(request, 'conversation:claim');
+    const key = requireIdempotencyKey(request);
+    const params = request.params as { id: string };
+    const body = request.body as { expected_epoch?: number } | null;
+    if (typeof body?.expected_epoch !== 'number') {
+      throw new ValidationError('expected_epoch is required');
+    }
+    return executeIdempotent(ctx.tenantId, `claim:${params.id}`, key, reply, () => {
+      const updated = convRepo.transitionState({
+        tenantId: ctx.tenantId,
+        conversationId: params.id,
+        expectedEpoch: body.expected_epoch!,
+        toState: 'HUMAN',
+        assignedUserId: ctx.userId
+      });
+      auditRepo.append({
+        tenantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        action: 'conversation:claim',
+        resourceType: 'conversation',
+        resourceId: params.id,
+        result: 'success',
+        correlationId: request.correlationId,
+        metadata: { epoch: updated.epoch }
+      });
+      return { statusCode: 200, body: updated };
+    });
+  });
+
+  app.post('/v1/conversations/:id/handoff', async (request, reply) => {
+    const ctx = requireAuth(request, 'conversation:handoff');
+    const key = requireIdempotencyKey(request);
+    const params = request.params as { id: string };
+    const body = request.body as { expected_epoch?: number } | null;
+    if (typeof body?.expected_epoch !== 'number') {
+      throw new ValidationError('expected_epoch is required');
+    }
+    return executeIdempotent(ctx.tenantId, `handoff:${params.id}`, key, reply, () => {
+      const updated = convRepo.transitionState({
+        tenantId: ctx.tenantId,
+        conversationId: params.id,
+        expectedEpoch: body.expected_epoch!,
+        toState: 'QUEUED'
+      });
+      auditRepo.append({
+        tenantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        action: 'conversation:handoff',
+        resourceType: 'conversation',
+        resourceId: params.id,
+        result: 'success',
+        correlationId: request.correlationId,
+        metadata: { epoch: updated.epoch }
+      });
+      return { statusCode: 200, body: updated };
+    });
+  });
+
+  app.post('/v1/conversations/:id/release', async (request, reply) => {
+    const ctx = requireAuth(request, 'conversation:release');
+    const key = requireIdempotencyKey(request);
+    const params = request.params as { id: string };
+    const body = request.body as { expected_epoch?: number } | null;
+    if (typeof body?.expected_epoch !== 'number') {
+      throw new ValidationError('expected_epoch is required');
+    }
+    return executeIdempotent(ctx.tenantId, `release:${params.id}`, key, reply, () => {
+      const updated = convRepo.transitionState({
+        tenantId: ctx.tenantId,
+        conversationId: params.id,
+        expectedEpoch: body.expected_epoch!,
+        toState: 'QUEUED'
+      });
+      auditRepo.append({
+        tenantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        action: 'conversation:release',
+        resourceType: 'conversation',
+        resourceId: params.id,
+        result: 'success',
+        correlationId: request.correlationId,
+        metadata: { epoch: updated.epoch }
+      });
+      return { statusCode: 200, body: updated };
+    });
+  });
+
+  app.post('/v1/conversations/:id/resume', async (request, reply) => {
+    const ctx = requireAuth(request, 'conversation:resume_bot');
+    const key = requireIdempotencyKey(request);
+    const params = request.params as { id: string };
+    const body = request.body as { expected_epoch?: number } | null;
+    if (typeof body?.expected_epoch !== 'number') {
+      throw new ValidationError('expected_epoch is required');
+    }
+    return executeIdempotent(ctx.tenantId, `resume:${params.id}`, key, reply, () => {
+      const updated = convRepo.transitionState({
+        tenantId: ctx.tenantId,
+        conversationId: params.id,
+        expectedEpoch: body.expected_epoch!,
+        toState: 'BOT'
+      });
+      auditRepo.append({
+        tenantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        action: 'conversation:resume_bot',
+        resourceType: 'conversation',
+        resourceId: params.id,
+        result: 'success',
+        correlationId: request.correlationId,
+        metadata: { epoch: updated.epoch }
+      });
+      return { statusCode: 200, body: updated };
+    });
+  });
+
+  app.post('/v1/conversations/:id/close', async (request, reply) => {
+    const ctx = requireAuth(request, 'conversation:close');
+    const key = requireIdempotencyKey(request);
+    const params = request.params as { id: string };
+    const body = request.body as { expected_epoch?: number } | null;
+    if (typeof body?.expected_epoch !== 'number') {
+      throw new ValidationError('expected_epoch is required');
+    }
+    return executeIdempotent(ctx.tenantId, `close:${params.id}`, key, reply, () => {
+      const updated = convRepo.transitionState({
+        tenantId: ctx.tenantId,
+        conversationId: params.id,
+        expectedEpoch: body.expected_epoch!,
+        toState: 'CLOSED'
+      });
+      auditRepo.append({
+        tenantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        action: 'conversation:close',
+        resourceType: 'conversation',
+        resourceId: params.id,
+        result: 'success',
+        correlationId: request.correlationId,
+        metadata: { epoch: updated.epoch }
+      });
+      return { statusCode: 200, body: updated };
+    });
+  });
+
+  app.post('/v1/conversations/:id/messages', async (request, reply) => {
+    const ctx = requireAuth(request, 'message:send_manual');
+    const key = requireIdempotencyKey(request);
+    const params = request.params as { id: string };
+    const body = request.body as { body?: string } | null;
+    if (!body?.body || body.body.trim().length === 0) {
+      throw new ValidationError('body is required');
+    }
+    const result = convRepo.sendManualMessage({
+      tenantId: ctx.tenantId,
+      conversationId: params.id,
+      userId: ctx.userId,
+      body: body.body,
+      clientRequestId: key
+    });
+    return reply.status(result.deduplicated ? 200 : 201).send(result);
+  });
+
+  // Audit (auditor role only)
+  app.get('/v1/audit', async (request) => {
+    const ctx = requireAuth(request, 'audit:read');
+    const query = request.query as { limit?: string };
+    const limit = query.limit ? Number(query.limit) : 50;
+    return { items: auditRepo.listByTenant(ctx.tenantId, limit) };
+  });
+
+  // Local simulator routes
+  app.post('/v1/simulator/inbound', async (request, reply) => {
+    if (whatsappMode !== 'simulator') {
+      throw new DomainError('Simulator disabled in current mode', 'SIMULATOR_DISABLED', 403);
+    }
+    const ctx = requireAuth(request, 'simulator:use');
+    const res = simulator.injectInbound(ctx.tenantId, request.body);
+    return reply.status(res.duplicated ? 200 : 202).send(res);
+  });
+
+  app.post('/v1/simulator/conversations/:id/inbound', async (request, reply) => {
+    if (whatsappMode !== 'simulator') {
+      throw new DomainError('Simulator disabled in current mode', 'SIMULATOR_DISABLED', 403);
+    }
+    const ctx = requireAuth(request, 'simulator:use');
+    const params = request.params as { id: string };
+    const body = request.body as { body?: string } | null;
+    if (!body?.body || body.body.trim().length === 0) {
+      throw new ValidationError('body is required');
+    }
+    const conv = convRepo.getById(ctx.tenantId, params.id);
+    const channelRow = options.sqlite.db
+      .prepare(`SELECT external_number FROM channels WHERE tenant_id = ? AND id = ? AND provider = 'simulator'`)
+      .get(ctx.tenantId, conv.channelId) as { external_number: string } | undefined;
+    const identityRow = options.sqlite.db
+      .prepare(`SELECT type, value, scope FROM contact_identities WHERE tenant_id = ? AND contact_id = ? LIMIT 1`)
+      .get(ctx.tenantId, conv.contactId) as { type: 'phone_e164' | 'bsuid' | 'username' | 'simulator_id'; value: string; scope: string } | undefined;
+    if (!channelRow || !identityRow) {
+      throw new DomainError('Simulator channel or contact identity not found', 'NOT_FOUND', 404);
+    }
+    const res = simulator.injectInbound(ctx.tenantId, {
+      event_key: `conv-${conv.id.slice(0, 8)}-${Date.now()}-${randomUUID().slice(0, 6)}`,
+      channel_external_number: channelRow.external_number,
+      contact_identity: {
+        type: identityRow.type,
+        value: identityRow.value,
+        scope: identityRow.scope
+      },
+      body: body.body.trim()
+    });
+    return reply.status(res.duplicated ? 200 : 202).send(res);
+  });
+
+  app.get('/v1/simulator/outbox', async (request) => {
+    if (whatsappMode !== 'simulator') {
+      throw new DomainError('Simulator disabled in current mode', 'SIMULATOR_DISABLED', 403);
+    }
+    const ctx = requireAuth(request, 'simulator:use');
+    return { items: inboxOutboxRepo.listOutboxByTenant(ctx.tenantId) };
+  });
+
+  return app;
+}

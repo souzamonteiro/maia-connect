@@ -1,0 +1,56 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Maia Connect Internal API",
+    "version": "0.1.0",
+    "description": "F1 Foundation contract: health, auth, tenants, contacts, conversations, and local simulator."
+  },
+  "paths": {
+    "/health/live": {
+      "get": { "summary": "Liveness probe", "responses": { "200": { "description": "Alive" } } }
+    },
+    "/health/ready": {
+      "get": { "summary": "Readiness probe (SQLite)", "responses": { "200": { "description": "Ready" }, "503": { "description": "Unavailable" } } }
+    },
+    "/v1/auth/login": {
+      "post": { "summary": "Authenticate user and issue HttpOnly session cookie" }
+    },
+    "/v1/auth/logout": {
+      "post": { "summary": "Revoke current session and clear cookie" }
+    },
+    "/v1/auth/me": {
+      "get": { "summary": "Get authenticated user, tenant, and role" }
+    },
+    "/v1/conversations": {
+      "get": { "summary": "List tenant conversations by cursor/state" }
+    },
+    "/v1/conversations/{id}/claim": {
+      "post": { "summary": "Claim conversation with expected_epoch and Idempotency-Key" }
+    },
+    "/v1/conversations/{id}/handoff": {
+      "post": { "summary": "Handoff conversation from BOT to QUEUED with expected_epoch" }
+    },
+    "/v1/conversations/{id}/release": {
+      "post": { "summary": "Release conversation from HUMAN to QUEUED with expected_epoch" }
+    },
+    "/v1/conversations/{id}/resume": {
+      "post": { "summary": "Resume BOT from HUMAN with expected_epoch" }
+    },
+    "/v1/conversations/{id}/close": {
+      "post": { "summary": "Close conversation with expected_epoch" }
+    },
+    "/v1/conversations/{id}/messages": {
+      "get": { "summary": "List conversation messages after sequence cursor" },
+      "post": { "summary": "Send manual message (requires Idempotency-Key / client_request_id)" }
+    },
+    "/v1/simulator/inbound": {
+      "post": { "summary": "Inject simulated inbound message for current tenant (WHATSAPP_MODE=simulator)" }
+    },
+    "/v1/simulator/outbox": {
+      "get": { "summary": "Inspect simulated outbox records for current tenant" }
+    },
+    "/v1/audit": {
+      "get": { "summary": "List append-only audit events (auditor role)" }
+    }
+  }
+}

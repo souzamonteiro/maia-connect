@@ -1,0 +1,120 @@
+export type Role = 'attendant' | 'supervisor' | 'admin' | 'auditor';
+
+export type ConversationState = 'BOT' | 'QUEUED' | 'HUMAN' | 'CLOSED';
+
+export type InboxState = 'PENDING' | 'PROCESSING' | 'PROCESSED' | 'QUARANTINED' | 'FAILED';
+
+export type OutboxState = 'PENDING' | 'SENDING' | 'ACCEPTED' | 'UNKNOWN' | 'FAILED' | 'CANCELLED';
+
+export type Provider = 'whatsapp' | 'simulator';
+
+export type IdentityType = 'phone_e164' | 'bsuid' | 'username' | 'simulator_id';
+
+export type MessageDirection = 'inbound' | 'outbound';
+
+export type MessageActor = 'customer' | 'bot' | 'human' | 'system' | 'app_echo';
+
+export type PermissionAction =
+  | 'tenant:read'
+  | 'tenant:manage'
+  | 'user:read'
+  | 'user:manage'
+  | 'channel:read'
+  | 'channel:manage'
+  | 'contact:read'
+  | 'contact:write'
+  | 'conversation:read'
+  | 'conversation:claim'
+  | 'conversation:handoff'
+  | 'conversation:release'
+  | 'conversation:resume_bot'
+  | 'conversation:close'
+  | 'message:send_manual'
+  | 'audit:read'
+  | 'metrics:read'
+  | 'simulator:use';
+
+export interface Tenant {
+  id: string;
+  slug: string;
+  name: string;
+  status: 'active' | 'suspended';
+  automationEnabled: boolean;
+  createdAt: string;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  displayName: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface Membership {
+  id: string;
+  tenantId: string;
+  userId: string;
+  role: Role;
+  department: string | null;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface Channel {
+  id: string;
+  tenantId: string;
+  provider: Provider;
+  externalAccount: string;
+  externalNumber: string;
+  secretRef: string | null;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface Contact {
+  id: string;
+  tenantId: string;
+  displayName: string | null;
+  createdAt: string;
+}
+
+export interface ContactIdentity {
+  id: string;
+  tenantId: string;
+  contactId: string;
+  provider: Provider;
+  scope: string;
+  type: IdentityType;
+  value: string;
+  verified: boolean;
+  createdAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  tenantId: string;
+  channelId: string;
+  contactId: string;
+  state: ConversationState;
+  epoch: number;
+  seq: number;
+  assignedUserId: string | null;
+  department: string | null;
+  lastCustomerAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Message {
+  id: string;
+  tenantId: string;
+  conversationId: string;
+  seq: number;
+  direction: MessageDirection;
+  actor: MessageActor;
+  body: string;
+  providerMessageId: string | null;
+  clientRequestId: string | null;
+  createdAt: string;
+}
