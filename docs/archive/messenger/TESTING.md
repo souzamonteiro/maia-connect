@@ -1,24 +1,23 @@
-# Homologação
+# Certification
+Automated unit tests, integration with real PostgreSQL, E2E in two browsers, and load testing with k6 or equivalent. Synthetic data. CI runs lint, typecheck, tests, build, and dependency audit.
 
-Testes automatizados unitários, integração com PostgreSQL real, E2E em dois navegadores e carga com k6 ou equivalente. Dados sintéticos. CI executa lint, typecheck, testes, build e auditoria de dependências.
-
-| Cenário | Critério |
+| Scenario | Criterion |
 |---|---|
-| 100 usuários simultâneos, 10 mil mensagens | zero perda silenciosa e duplicação visível |
-| 20 mensagens/s durante 30 min | P95 ACK persistido < 200 ms na LAN alvo, medir hardware |
-| 72 h de carga mista | sem falha crítica ou crescimento de memória sem limite |
-| Queda de rede / suspensão | recuperar lacunas; reconectar em até 10 s após rede disponível |
-| Destinatário offline | recuperar todas as mensagens autorizadas |
-| Crash após commit antes do ACK | retry não duplica |
-| Crash do worker após fanout | deduplicação no cliente |
-| Envio concorrente | sequência consistente |
-| Revogação de usuário | sessão e WS invalidados; sem novos dados |
-| IDOR e isolamento tenant | zero acesso não autorizado |
-| XSS, CSRF, Origin WS, SQLi | entradas maliciosas não executam ações |
-| Upload EICAR em laboratório | quarentena e bloqueio |
-| Scanner indisponível | arquivo permanece bloqueado |
-| Disco cheio / banco indisponível | sem ACK falso; falha explícita |
-| Backup e restauração | verificar mensagens, anexos e RPO/RTO |
-| WAN desconectada | chat LAN continua funcional |
+| 100 concurrent users, 10k messages | zero silent loss and visible duplication |
+| 20 messages/s for 30 min | P95 persisted ACK < 200 ms on target LAN, measure hardware |
+| 72 h mixed load | no critical failure or unbounded memory growth |
+| Network drop / sleep | recover gaps; reconnect within 10 s after network returns |
+| Offline recipient | recover all authorized messages |
+| Crash after commit before ACK | retry does not duplicate |
+| Worker crash after fanout | client deduplication |
+| Concurrent send | consistent sequence |
+| User revocation | session and WS invalidated; no new data |
+| IDOR and tenant isolation | zero unauthorized access |
+| XSS, CSRF, Origin WS, SQLi | malicious inputs execute no actions |
+| Lab EICAR upload | quarantine and block |
+| Scanner unavailable | file remains blocked |
+| Disk full / DB unavailable | no false ACK; explicit failure |
+| Backup and restore | verify messages, attachments, and RPO/RTO |
+| WAN disconnected | LAN chat remains functional |
 
-Registrar ambiente, versão, comandos, resultados e evidências. Disponibilidade 99,9% é objetivo operacional futuro, não SLA inicial. Revisão independente de segurança antes de produção. Não declarar testes aprovados sem execução.
+Record environment, version, commands, results, and evidence. 99.9% availability is a future operational goal, not an initial SLA. Independent security review before production. Do not declare tests passed without execution.

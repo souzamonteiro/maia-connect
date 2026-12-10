@@ -1,10 +1,10 @@
-# ADR 0005 — Autenticação local e sessões F1
-Status: aprovado (F1).
+# ADR 0005 — Local Authentication and F1 Sessions
+Status: approved (F1).
 
-## Contexto
-O provedor OIDC corporativo ainda não foi definido na descoberta (`docs/13-DISCOVERY.md`).
+## Context
+The corporate OIDC provider has not yet been defined in discovery (`docs/13-DISCOVERY.md`).
 
-## Decisão
-- Implementar autenticação local com KDF `scrypt` nativo do Node.js (`node:crypto`, memória-hard com sal aleatório de 16 bytes e comparação em tempo constante via `timingSafeEqual`), evitando addons nativos externos e sem senhas padrão hardcoded.
-- Armazenar sessões no SQLite com token aleatório criptográfico (apenas hash SHA-256 persistido), expiração, `revoked_at` e entrega via cookie `HttpOnly; SameSite=Lax` (`Secure` em produção).
-- Manter interface de provedor de identidade desacoplada em `packages/identity` para futura integração OIDC.
+## Decision
+- Implement local authentication with Node.js built-in `scrypt` KDF (`node:crypto`, memory-hard with random 16-byte salt and constant-time comparison via `timingSafeEqual`), avoiding external native addons and without hardcoded default passwords.
+- Store sessions in SQLite with cryptographically random tokens (only SHA-256 hash persisted), expiration, `revoked_at`, and delivery via `HttpOnly; SameSite=Lax` cookie (`Secure` in production).
+- Keep the identity provider interface decoupled in `packages/identity` for future OIDC integration.

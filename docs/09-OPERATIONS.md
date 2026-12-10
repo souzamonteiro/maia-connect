@@ -1,12 +1,12 @@
-# Implantação e operação
-Ambientes dev, staging e produção isolados. Compose com nginx, api, worker, postgres, redis, clamav e storage privado. Imagens fixadas por versão/digest, usuário não root, healthchecks, volumes persistentes, limites de recursos, rede interna; só 443 público. Configuração por secrets; .env.example sem valores reais. HTTPS válido para webhook; Maia Edge/VPN para Ollama e ERP local. Sem internet, WhatsApp indisponível; painel pode operar sobre histórico local se acessível. Não prometer envio offline externo.
+# Deployment and Operations
+Isolated dev, staging, and production environments. Compose with nginx, api, worker, database, redis, clamav, and private storage. Images pinned by version/digest, non-root user, healthchecks, persistent volumes, resource limits, internal network; only 443 public. Configuration via secrets; `.env.example` without real values. Valid HTTPS for webhook; Maia Edge/VPN for Ollama and local ERP. Without internet, WhatsApp is unavailable; the panel can operate over local history if reachable. Do not promise offline external sending.
 ```mermaid
 flowchart LR
- DEV[Dev e simulador] --> CI[CI testes e scans]
- CI --> STG[Staging número teste]
- STG --> G{Aprovação humana}
- G --> PROD[Produção piloto]
- PROD --> OBS[Métricas e alertas]
- OBS --> R[Runbooks e rollback]
+ DEV[Dev & Simulator] --> CI[CI Tests & Scans]
+ CI --> STG[Staging Test Number]
+ STG --> G{Human Approval}
+ G --> PROD[Pilot Production]
+ PROD --> OBS[Metrics & Alerts]
+ OBS --> R[Runbooks & Rollback]
 ```
-Runbook: verificar readiness, lag inbox/outbox, erros Meta, UNKNOWN, filas, latência, disco, scan, LLM e DB. Se Meta falhar, pausar envios, preservar fila, revalidar janela ao retomar. Se LLM falhar, encaminhar humano. Se Redis falhar, polling DB. Se scanner falhar, manter quarentena. Se banco falhar, não confirmar webhook; restaurar e reconciliar. Se suspeita de vazamento, revogar sessões/tokens, isolar, preservar evidência e acionar responsável. Backup PostgreSQL com WAL/PITR e arquivos consistentes, cópia externa cifrada, teste de restore mensal. Metas RPO 5 min/RTO 30 min dependem de infraestrutura e teste. Deploy: backup, migração compatível, smoke test, canário, rollback de imagem; migração irreversível exige plano de restauração. SLO inicial 99,9% do serviço próprio, medir dependências separadamente. Dimensionamento inicial a validar: 4 vCPU/8–16 GB RAM para app e DB piloto; LLM separado, storage conforme volume. Não é benchmark.
+Runbook: check readiness, inbox/outbox lag, Meta errors, `UNKNOWN`, queues, latency, disk, scan, LLM, and DB. If Meta fails, pause sends, preserve queue, revalidate window on resume. If LLM fails, route to human. If Redis fails, fall back to DB polling. If scanner fails, keep quarantine. If database fails, do not acknowledge webhook; restore and reconcile. If leak suspected, revoke sessions/tokens, isolate, preserve evidence, and escalate. Database backup with WAL/PITR and consistent files, encrypted offsite copy, monthly restore test. RPO 5 min / RTO 30 min targets depend on infrastructure and testing. Deploy: backup, backward-compatible migration, smoke test, canary, image rollback; irreversible migration requires a restore plan. Initial SLO 99.9% for own service, measuring dependencies separately. Initial sizing to validate: 4 vCPU / 8–16 GB RAM for pilot app and DB; LLM separate, storage per volume. Not a benchmark.

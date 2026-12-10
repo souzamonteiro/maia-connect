@@ -1,2 +1,2 @@
-# Contribuição
-Branch por fase ou correção, PR pequeno, revisão obrigatória. Não incluir dados reais, segredos ou arquivos de clientes. Conventional commits sugeridos. CI e critérios do roadmap obrigatórios. Licença pendente: não publicar externamente sem decisão do titular.
+# Contributing
+One branch per phase or fix, small PRs, mandatory review. Do not include real data, secrets, or client files. Conventional commits suggested. CI and roadmap gates mandatory. License pending: do not publish externally without owner decision.

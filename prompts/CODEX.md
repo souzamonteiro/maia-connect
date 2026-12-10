@@ -1,2 +1,2 @@
-# Prompt de revisão
-Revise o diff e contratos da fase aprovada. Procure falhas de autorização, isolamento, corrida handoff/envio, idempotência, retry ambíguo, migrações, logs sensíveis e recuperação. Execute testes existentes e adicione regressões reproduzíveis. Classifique achados por severidade com arquivo/linha, impacto e correção. Não altere escopo ou faça deploy sem autorização. Reporte testes não executados e riscos residuais.
+# Review Prompt
+Review the diff and contracts of the approved phase. Look for authorization flaws, isolation leaks, handoff/send races, idempotency issues, ambiguous retries, migrations, sensitive logs, and recovery gaps. Run existing tests and add reproducible regressions. Classify findings by severity with file/line, impact, and fix. Do not change scope or deploy without authorization. Report unexecuted tests and residual risks.

@@ -1,18 +1,18 @@
-# Arquitetura
-Monólito modular com worker separado e banco como fonte de verdade. Redis é transporte de jobs/cache, não registro definitivo de mensagens.
+# Architecture
+Modular monolith with separate worker and database as source of truth. Redis is a job/cache transport, not the definitive message record.
 ```mermaid
 flowchart TD
- W[WhatsApp Cloud API] --> G[Webhook HTTPS]
+ W[WhatsApp Cloud API] --> G[HTTPS Webhook]
  G --> D[(PostgreSQL inbox)]
- D --> Q[Worker de mensagens]
- Q --> O[Orquestrador e políticas]
- O --> L[Gateway LLM]
+ D --> Q[Message Worker]
+ Q --> O[Orchestrator & Policies]
+ O --> L[LLM Gateway]
  O --> R[Maia RAG]
- O --> H[Filas humanas]
- H --> P[Painel web]
- P --> S[Serviço de envio]
+ O --> H[Human Queues]
+ H --> P[Web Panel]
+ P --> S[Send Service]
  O --> S
  S --> B[(Outbox)]
  B --> W
 ```
-Workspace planejado: apps/api, apps/worker, apps/web; packages/domain, whatsapp, llm, rag, workflows, auth, persistence, contracts, simulator; migrations, tests, deploy. Dependências apontam para interfaces do domínio; adaptadores externos não controlam estados. Eventos de UI via WebSocket autenticado; reconexão consulta API por cursor. Cada empresa tem configuração, número, departamentos, credenciais e conhecimento isolados. Começar com uma instalação piloto, sem cadastro público. Painel: lista de filas, conversa, anexos, ficha comercial, resumo, assumir/transferir/encerrar, notas internas separadas de mensagens externas. Administração: usuários, horários, políticas, modelos e documentos. Mensageria interna futura reutiliza identidade e eventos, mas não mistura conversas externas e privadas.
+Planned workspace: `apps/api`, `apps/worker`, `apps/web`; `packages/domain`, `whatsapp`, `llm`, `rag`, `workflows`, `auth`, `persistence`, `contracts`, `simulator`; `migrations`, `tests`, `deploy`. Dependencies point to domain interfaces; external adapters do not control state. UI events via authenticated WebSocket; reconnect queries API by cursor. Each company has isolated configuration, number, departments, credentials, and knowledge. Start with a single pilot installation, without public sign-up. Panel: queue list, conversation, attachments, commercial sheet, summary, claim/transfer/close, internal notes separate from external messages. Administration: users, hours, policies, models, and documents. Future internal messaging reuses identity and events, but never mixes external and private conversations.

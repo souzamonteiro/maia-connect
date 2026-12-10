@@ -1,15 +1,15 @@
-# ADR 0004 — Persistência autocontida com SQLite (F1)
-Status: aprovado (F1).
+# ADR 0004 — Self-Contained Persistence with SQLite (F1)
+Status: approved (F1).
 
-## Contexto
-Para viabilizar desenvolvimento e testes autocontidos sem dependências externas (PostgreSQL, Redis, Docker), decidiu-se utilizar SQLite na F1 através do módulo nativo `node:sqlite` (`DatabaseSync`, Node.js 24 LTS).
+## Context
+To enable self-contained development and testing without external dependencies (PostgreSQL, Redis, Docker), SQLite was chosen for F1 via Node.js 24 LTS built-in `node:sqlite` (`DatabaseSync`).
 
-## Decisão
-- Usar `node:sqlite` com modo `WAL`, `PRAGMA foreign_keys = ON`, tabelas `STRICT` e transações `BEGIN IMMEDIATE` para serialização de `epoch`, `sequence` e leases de worker.
-- Manter o worker com polling transacional diretamente no SQLite, sem Redis/BullMQ na F1.
-- Isolar todo acesso SQL em `packages/persistence` atrás de repositórios tipados e interfaces de domínio, preservando portabilidade futura para PostgreSQL.
+## Decision
+- Use `node:sqlite` with `WAL` mode, `PRAGMA foreign_keys = ON`, `STRICT` tables, and `BEGIN IMMEDIATE` transactions to serialize `epoch`, `sequence`, and worker leases.
+- Run the worker with transactional polling directly on SQLite, without Redis/BullMQ in F1.
+- Isolate all SQL access in `packages/persistence` behind typed repositories and domain interfaces, preserving future portability to PostgreSQL.
 
-## Divergências e Limitações Conhecidas
-- Em relação a `docs/06-DATA-API.md`: SQLite não possui `Row-Level Security` (RLS) nativo nem roles de banco sem `BYPASSRLS`.
-- Mitigação na F1: derivação estrita de `tenant_id` a partir da sessão autenticada, repositórios escopados por `tenant_id`, chaves estrangeiras compostas `(tenant_id, id)` no schema SQLite e testes negativos cross-tenant obrigatórios.
-- Revisar esta decisão antes de escala multi-nó ou homologação em produção (F5).
+## Known Divergences and Limitations
+- Compared to `docs/06-DATA-API.md`: SQLite does not have native `Row-Level Security` (RLS) or database roles without `BYPASSRLS`.
+- Mitigation in F1: strict derivation of `tenant_id` from the authenticated session, `tenant_id`-scoped repositories, composite foreign keys `(tenant_id, id)` in the SQLite schema, and mandatory negative cross-tenant tests.
+- Revisit this decision before multi-node scaling or production certification (F5).

@@ -1,18 +1,19 @@
-# Segurança e LGPD
-Modelo de ameaça: internet hostil, cliente malicioso, operador comprometido, tenant adversário, arquivo malicioso, prompt injection, fornecedor indisponível e administrador privilegiado. Fronteiras: Meta/webhook, navegador/API, worker/provedores, rede privada, armazenamento e backups.
-| Ameaça | Controle | Teste |
+# Security and LGPD
+Threat model: hostile internet, malicious customer, compromised operator, adversarial tenant, malicious file, prompt injection, unavailable vendor, and privileged administrator. Trust boundaries: Meta/webhook, browser/API, worker/providers, private network, storage, and backups.
+
+| Threat | Control | Test |
 |---|---|---|
-| Webhook falso | HMAC raw body, rota cadastrada | assinatura alterada rejeitada |
-| IDOR/tenant leak | ACL por recurso, FK composta, RLS | matriz cross-tenant REST/WS/arquivos/RAG |
-| Sessão roubada | cookies HttpOnly Secure SameSite, MFA admin, revogação | logout e desativação invalidam WS |
-| XSS/CSRF | escaping, CSP, token CSRF/origin | payloads inertes |
-| SSRF | egress allowlist, URLs fixas, bloquear redes internas não autorizadas | redirecionamento e DNS adversos |
-| Malware | quarentena, scan fail-closed, limites | EICAR e scanner offline |
-| Prompt injection | ferramentas restritas e ACL fora do modelo | documento hostil não executa ação |
-| Segredos | secret store, rotação, logs redigidos | scan de repo e logs |
-| Abuso | rate limits por tenant/usuário, quotas | carga e isolamento |
-| Perda de dados | backup cifrado, PITR, restauração | exercício de recuperação |
+| Fake webhook | HMAC raw body, registered route | tampered signature rejected |
+| IDOR/tenant leak | per-resource ACL, composite FK, RLS | cross-tenant matrix REST/WS/files/RAG |
+| Stolen session | HttpOnly Secure SameSite cookies, admin MFA, revocation | logout and deactivation invalidate WS |
+| XSS/CSRF | escaping, CSP, CSRF/origin token | inert payloads |
+| SSRF | egress allowlist, fixed URLs, block unauthorized internal networks | adversarial redirects and DNS |
+| Malware | quarantine, fail-closed scan, limits | EICAR and offline scanner |
+| Prompt injection | restricted tools and ACL outside the model | hostile document executes no action |
+| Secrets | secret store, rotation, redacted logs | repo and log scan |
+| Abuse | per-tenant/user rate limits, quotas | load and isolation |
+| Data loss | encrypted backup, PITR, restore | recovery drill |
 
-TLS HTTPS/WSS; sem criptografia própria. Não prometer E2EE no servidor que processa mensagens. OIDC preferido; se credenciais locais, Argon2id, MFA administrativo, recuperação segura, sem senha padrão. RBAC deny-by-default: atendente fila autorizada, supervisor departamento, admin configuração, auditor eventos. Separar acesso a conteúdo de acesso administrativo. Logs de auditoria append-only com acesso restrito e exportação protegida; não registrar tokens, payloads completos ou prompts por padrão. SBOM, lockfile, SCA, secret scan e revisão de dependências. Correções críticas bloqueiam release até mitigação aprovada.
+TLS HTTPS/WSS; no custom cryptography. Do not promise E2EE on a server that processes messages. OIDC preferred; if local credentials, Argon2id/scrypt, admin MFA, secure recovery, no default password. RBAC deny-by-default: attendant authorized queue, supervisor department, admin configuration, auditor events. Separate content access from administrative access. Append-only audit logs with restricted access and protected export; do not log tokens, full payloads, or prompts by default. SBOM, lockfile, SCA, secret scan, and dependency review. Critical findings block release until approved mitigation.
 
-LGPD: empresa define finalidade, base legal, retenção e direitos; formalizar papéis controlador/operador e fornecedores. Minimizar dados, política de exportação/correção/exclusão, retenção de backups e legal hold documentados. Consentimento marketing separado de atendimento e de declaração de contato salvo. Incidente: conter, preservar evidências, avaliar impacto e comunicar responsáveis conforme legislação aplicável. Validar com jurídico/DPO; não é parecer legal.
+LGPD: the company defines purpose, legal basis, retention, and rights; formalize controller/processor roles and vendors. Minimize data, document export/correction/deletion policy, backup retention, and legal hold. Marketing consent separate from support and from saved-contact declarations. Incident: contain, preserve evidence, assess impact, and notify responsible parties per applicable law. Validate with legal/DPO; this is not legal advice.

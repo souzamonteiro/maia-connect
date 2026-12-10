@@ -1,15 +1,15 @@
-# Máquina de estados e atendimento humano
+# State Machine and Human Handling
 ```mermaid
 stateDiagram-v2
  [*] --> AI_ACTIVE
- AI_ACTIVE --> QUEUED: transferência
- QUEUED --> HUMAN_ACTIVE: assumir
- HUMAN_ACTIVE --> QUEUED: transferir setor
- HUMAN_ACTIVE --> AI_ACTIVE: devolver explicitamente
- AI_ACTIVE --> CLOSED: resolver
- HUMAN_ACTIVE --> CLOSED: encerrar
- CLOSED --> AI_ACTIVE: nova mensagem conforme política
+ AI_ACTIVE --> QUEUED: transfer
+ QUEUED --> HUMAN_ACTIVE: claim
+ HUMAN_ACTIVE --> QUEUED: transfer dept
+ HUMAN_ACTIVE --> AI_ACTIVE: explicit return
+ AI_ACTIVE --> CLOSED: resolve
+ HUMAN_ACTIVE --> CLOSED: close
+ CLOSED --> AI_ACTIVE: new message per policy
 ```
-Estados persistidos, versionados; assumir fila por atualização condicional transacional, um responsável por vez. Cada transição gera evento de auditoria. Transferência cancela geração pendente e invalida respostas por epoch/version; worker verifica estado imediatamente antes do envio, serializando decisões por conversa. Envio externo já iniciado não pode ser desfeito: registrar e mostrar ao atendente. Enquanto QUEUED, somente aviso determinístico de fila, sem resposta autônoma. HUMAN_ACTIVE permite copiloto somente como rascunho. Cliente pode pedir humano a qualquer momento. Transferir por falta de evidência, reclamação, negociação, erro de ferramenta, pedido explícito ou política. Não usar autoconfiança do LLM como único critério.
+Persisted, versioned states; queue claim via transactional conditional update, one owner at a time. Every transition generates an audit event. Transfer cancels pending generation and invalidates replies by epoch/version; worker checks state immediately before sending, serializing decisions per conversation. An external send already in flight cannot be undone: record it and show the attendant. While `QUEUED`, only deterministic queue notice, no autonomous reply. `HUMAN_ACTIVE` allows copilot as draft only. Customer can request a human at any time. Transfer on lack of evidence, complaint, negotiation, tool error, explicit request, or policy. Do not use LLM self-confidence as the sole criterion.
 
-Fila por departamento, horário, prioridade e antiguidade; supervisor pode reatribuir com motivo. Fora do horário, informar previsão conforme configuração, sem inventar prazo. Resumo inclui fatos, pendências, fontes e motivo de transferência; histórico permanece disponível. Notas internas nunca são enviadas ao WhatsApp. Encerramento registra resolução; nova mensagem reabre conforme política. SLA e escalonamento configuráveis.
+Queue by department, business hours, priority, and age; supervisor can reassign with reason. Outside business hours, inform forecast per configuration, without inventing lead times. Summary includes facts, pending items, sources, and transfer reason; history remains available. Internal notes are never sent to WhatsApp. Closing records resolution; new message reopens per policy. Configurable SLA and escalation.

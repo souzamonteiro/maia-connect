@@ -1,2 +1,2 @@
-# Prompt inicial
-Leia README, AGENTS e documentação normativa integralmente. Apresente análise crítica e plano F0/F1, dependências, migrações, ameaças, testes e gates. Não implemente antes da aprovação. Priorize simulador, tenant e identidade. Não avance fases, não envie mensagens reais. Registre evidências e limitações; não declare homologação por compilação. Ao fim, entregue PR revisável e aguarde.
+# Initial Prompt
+Read README, AGENTS, and all normative documentation in full. Present critical analysis and F0/F1 plan, dependencies, migrations, threats, tests, and gates. Do not implement before approval. Prioritize simulator, tenant, and identity. Do not advance phases, do not send real messages. Record evidence and limitations; do not declare certification by compilation. At the end, deliver a reviewable PR and wait.

@@ -1,22 +1,21 @@
-# Requisitos e UX
-
-| ID | Requisito | Aceitação |
+# Requirements and UX
+| ID | Requirement | Acceptance |
 |---|---|---|
-| F01 | Login e diretório | usuário ativo acessa apenas seu tenant |
-| F02 | Mensagens individuais | persistência antes de ACK e histórico paginado |
-| F03 | Grupos privados e departamentos | apenas membros autorizados acessam |
-| F04 | Offline | destinatário recebe histórico mesmo após remetente desligar |
-| F05 | Presença e recibos | distinguir pendente, persistida, entregue, lida e falha |
-| F06 | Arquivos | download apenas após scan limpo e autorização |
-| F07 | Administração | criar/desativar usuário e revogar sessões/WS |
-| F08 | Busca | por texto no histórico autorizado, sem vazamento |
-| F09 | Notificações | contador e alertas em app aberto; push externo opcional |
-| F10 | LAN | operação integral de F01–F09 sem WAN, exceto push externo |
-| F11 | Acessibilidade | teclado, contraste, foco e rótulos |
-| F12 | Retenção | expurgo conforme política, incluindo arquivos órfãos |
+| F01 | Login and directory | active user accesses only their tenant |
+| F02 | Direct messages | persistence before ACK and paginated history |
+| F03 | Private groups and departments | only authorized members access |
+| F04 | Offline | recipient receives history even after sender disconnects |
+| F05 | Presence and receipts | distinguish pending, persisted, delivered, read, and failed |
+| F06 | Files | download only after clean scan and authorization |
+| F07 | Administration | create/deactivate user and revoke sessions/WS |
+| F08 | Search | text search in authorized history, zero leak |
+| F09 | Notifications | badge and alerts in open app; optional external push |
+| F10 | LAN | full operation of F01–F09 without WAN, except external push |
+| F11 | Accessibility | keyboard, contrast, focus, and labels |
+| F12 | Retention | purge per policy, including orphaned files |
 
 ## Layout
-Barra lateral: conversas, grupos, departamentos, contatos, busca. Área central: histórico, estados de entrega, anexos, compositor. Painel direito opcional: membros e arquivos. Administração separada. Interface responsiva, português brasileiro, tema claro/escuro. PWA cacheia apenas assets estáticos por padrão, não conversas sensíveis. Sem internet não significa sem conexão ao servidor LAN; mensagens não enviadas devem aparecer como pendentes ou falhas. Notificações com app fechado na LAN dependem de cliente desktop ou infraestrutura específica; não prometer Web Push offline.
+Sidebar: conversations, groups, departments, contacts, search. Center area: history, delivery states, attachments, composer. Optional right panel: members and files. Separate admin view. Responsive interface, light/dark theme. PWA caches only static assets by default, not sensitive conversations. No internet does not mean no connection to LAN server; unsent messages must appear as pending or failed. Closed-app notifications on LAN depend on desktop client or specific infrastructure; do not promise offline Web Push.
 
-## Fora do MVP
-WhatsApp, ERP, chamadas, IA, federação, E2EE, compartilhamento de tela, edição colaborativa e clientes nativos. Avaliar cliente Tauri após piloto.
+## Out of MVP
+WhatsApp, ERP, calls, AI, federation, E2EE, screen sharing, collaborative editing, and native clients. Evaluate Tauri client after pilot.

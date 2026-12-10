@@ -1,19 +1,19 @@
-# Índice normativo
-- 01: produto, escopo e requisitos
-- 02: arquitetura e topologia
-- 03: WhatsApp e Coexistence
-- 04: estados, concorrência e entrega
-- 05: IA, RAG e workflows
-- 06: dados e APIs
-- 07: interface e operação humana
-- 08: segurança e LGPD
-- 09: implantação e operação
-- 10: testes e homologação
-- 11: roadmap e backlog
-- 12: módulos futuros
-- 13: descoberta e decisões pendentes
-- 14: referências externas
-- contracts/: contratos internos propostos; não são endpoints da Meta
-- adr/: decisões iniciais propostas
-- prompts/: instruções para agentes
-- archive/: versões anteriores, apenas histórico
+# Normative Index
+- 01: product, scope, and requirements
+- 02: architecture and topology
+- 03: WhatsApp and Coexistence
+- 04: states, concurrency, and delivery
+- 05: AI, RAG, and workflows
+- 06: data and APIs
+- 07: interface and human operation
+- 08: security and LGPD
+- 09: deployment and operations
+- 10: testing and certification
+- 11: roadmap and backlog
+- 12: future modules
+- 13: discovery and pending decisions
+- 14: external references
+- contracts/: proposed internal contracts; not Meta endpoints
+- adr/: proposed/approved architectural decision records
+- prompts/: agent instructions
+- archive/: previous versions, historical only

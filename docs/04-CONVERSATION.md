@@ -1,5 +1,5 @@
-# Máquina de estados e confiabilidade
-Estados: BOT, QUEUED, HUMAN, CLOSED. Novo contato cria conversa BOT apenas se automação habilitada; caso contrário QUEUED. Atribuição e estado são transacionais. Campo epoch incrementado em toda mudança de autoridade. Supervisor pode reatribuir; humano devolve explicitamente ao bot. Mensagem nova em CLOSED reabre conforme política. Cliente pode pedir humano a qualquer momento. Timeout, baixa evidência, reclamação, financeiro ou pedido de preço/prazo disparam fila.
+# State Machine and Reliability
+States: `BOT`, `QUEUED`, `HUMAN`, `CLOSED`. New contact creates a `BOT` conversation only if automation is enabled; otherwise `QUEUED`. Assignment and state are transactional. `epoch` field is incremented on every authority change. Supervisor can reassign; human explicitly returns conversation to bot. New message in `CLOSED` reopens per policy. Customer can request a human at any time. Timeout, low evidence, complaint, billing, or price/lead-time request triggers queue.
 ```mermaid
 stateDiagram-v2
  [*] --> BOT
@@ -16,15 +16,15 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
  participant B as Bot worker
- participant D as Banco
- participant H as Humano
- B->>D: Ler epoch 7 e estado BOT
- B->>B: Gerar resposta
- H->>D: Solicitar handoff e incrementar epoch
- B->>D: Validar epoch antes de criar outbox
- D-->>B: Rejeitar resposta obsoleta
- H->>D: Claim e envio humano
+ participant D as Database
+ participant H as Human
+ B->>D: Read epoch 7 and state BOT
+ B->>B: Generate reply
+ H->>D: Request handoff & increment epoch
+ B->>D: Validate epoch before creating outbox
+ D-->>B: Reject stale reply
+ H->>D: Claim & human send
 ```
-Invariantes: uma atribuição ativa; somente membro autorizado envia; toda mensagem possui chave idempotente; ordem local por sequence monotônica; epoch e estado conferidos ao criar outbox e no despacho. Serializar despacho e handoff por conversa usando lock/lease com fencing e timeout. Handoff impede novos despachos bot; envio externo já iniciado pode chegar depois, deve ser registrado e mostrado ao operador. Não prometer cancelamento de mensagem já aceita pela Meta. Em timeout ambíguo após chamada externa, marcar UNKNOWN, não repetir cegamente; reconciliar status quando possível ou encaminhar revisão. Não prometer exactly-once externo.
+Invariants: one active assignment; only authorized member sends; every message has an idempotency key; local order via monotonic `sequence`; `epoch` and state checked when creating outbox and at dispatch. Serialize dispatch and handoff per conversation using lock/lease with fencing and timeout. Handoff prevents new bot dispatches; an already-started external send may arrive later and must be recorded and shown to the operator. Do not promise cancellation of a message already accepted by Meta. On ambiguous timeout after an external call, mark `UNKNOWN`, do not retry blindly; reconcile status when possible or route to review. Do not promise external exactly-once.
 
-Inbox: unique(provider, account, event_key), payload minimizado, attempts, next_attempt, lease_until, status. Outbox: PENDING, SENDING, ACCEPTED, UNKNOWN, FAILED, CANCELLED; retry com jitter para falhas comprovadamente transitórias; 429 respeita Retry-After; erros permanentes para fila de revisão. Recuperar lease expirado com distinção entre processamento interno e envio externo ambíguo. Redis apenas sinaliza trabalho. Mensagens manuais usam client_request_id e retornam mesma resposta em repetição. WebSocket não confirma persistência; ACK só após commit. Cursor por conversa e paginação para recuperar eventos perdidos.
+Inbox: `unique(provider, account, event_key)`, minimized payload, `attempts`, `next_attempt`, `lease_until`, `status`. Outbox: `PENDING`, `SENDING`, `ACCEPTED`, `UNKNOWN`, `FAILED`, `CANCELLED`; retry with jitter for proven transient failures; `429` respects `Retry-After`; permanent errors go to review queue. Recover expired lease distinguishing internal processing from ambiguous external send. Redis only signals work. Manual messages use `client_request_id` and return the same response on retry. WebSocket does not confirm persistence; ACK only after commit. Per-conversation cursor and pagination to recover missed events.

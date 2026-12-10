@@ -1,22 +1,21 @@
-# Segurança e privacidade
+# Security and Privacy
+## Threat Model
+Compromised device, malicious insider, session hijacking, malicious upload, API abuse, cross-tenant access, unavailability, and disk loss. Central server is a high-value target; do not promise protection against a compromised infrastructure administrator.
 
-## Modelo de ameaças
-Dispositivo comprometido, usuário interno malicioso, roubo de sessão, upload malicioso, abuso de API, acesso cruzado entre empresas, indisponibilidade e perda de disco. Servidor central é alvo de alto valor; não prometer proteção contra administrador de infraestrutura comprometido.
-
-| Controle | Requisito |
+| Control | Requirement |
 |---|---|
-| Identidade | Argon2id via biblioteca mantida; OIDC futuro; MFA para administradores antes de produção |
-| Sessão | Cookie Secure HttpOnly SameSite; token opaco aleatório armazenado como hash; rotação e revogação; CSRF e validação Origin no WS |
-| Autorização | RBAC + associação à conversa, verificada no servidor em cada operação; deny by default |
-| Transporte | TLS com certificado confiável; sem bypass de validação |
-| Arquivos | limites, MIME real, nomes aleatórios, quarentena, ClamAV atualizado; falha do scanner mantém bloqueio |
-| Interface | escape de texto, CSP, sem HTML arbitrário, proteção XSS |
-| Banco | SQL parametrizado, conta de privilégio mínimo, isolamento por tenant |
-| Auditoria | eventos de login, revogação, alterações de membros e administração; acesso restrito; sem tokens ou conteúdo em logs |
-| Infraestrutura | firewall, segmentação LAN/OT, sem portas de banco expostas, secrets fora do Git |
-| Dependências | lockfile, SBOM, SCA, revisão de CVEs e atualização controlada |
+| Identity | Argon2id via maintained library; future OIDC; MFA for administrators before production |
+| Session | Secure HttpOnly SameSite cookie; random opaque token stored as hash; rotation and revocation; CSRF and Origin validation on WS |
+| Authorization | RBAC + conversation membership, verified server-side on every operation; deny by default |
+| Transport | TLS with trusted certificate; no validation bypass |
+| Files | limits, real MIME, random names, quarantine, updated ClamAV; scanner failure keeps block |
+| Interface | text escaping, CSP, no arbitrary HTML, XSS protection |
+| Database | parameterized SQL, least-privilege account, tenant isolation |
+| Audit | login events, revocation, member changes, and admin actions; restricted access; no tokens or content in logs |
+| Infrastructure | firewall, LAN/OT segmentation, no exposed DB ports, secrets outside Git |
+| Dependencies | lockfile, SBOM, SCA, CVE review, and controlled updates |
 
-Administradores gerenciam contas, mas não leem conversas privadas por padrão. Acesso excepcional exige política aprovada, justificativa e auditoria. TLS e disco criptografado não constituem E2EE. Criptografar backups e volumes, manter chaves separadas. Não usar dados reais em desenvolvimento. Definir base legal, transparência, retenção, atendimento a titulares e resposta a incidentes com responsável LGPD. Não monitorar funcionários indiscriminadamente.
+Administrators manage accounts, but do not read private conversations by default. Exceptional access requires approved policy, justification, and audit. TLS and encrypted disk do not constitute E2EE. Encrypt backups and volumes, keep keys separate. Do not use real data in development. Define legal basis, transparency, retention, data subject requests, and incident response with LGPD owner. Do not monitor employees indiscriminately.
 
-## IA futura
-Opt-in por conversa e permissões do solicitante; RAG com ACL; ferramentas allowlist e validação; aprovação humana para ações sensíveis; dados enviados a provedores externos somente após avaliação contratual e de privacidade.
+## Future AI
+Per-conversation opt-in and requester permissions; ACL RAG; allowlisted tools and validation; human approval for sensitive actions; data sent to external providers only after contractual and privacy assessment.

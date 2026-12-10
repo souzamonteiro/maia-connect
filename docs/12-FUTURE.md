@@ -1,15 +1,15 @@
-# Evolução modular
-0.2 Messenger: reutilizar identidade, ACL, mensagens, anexos e eventos; conversas privadas/grupos/departamentos, presença, entrega offline via servidor, ACK persistente, cursor, PWA e desktop futuro. LAN sem internet com servidor local; servidor é ponto de falha a mitigar. Não misturar mensagens internas e externas sem autorização explícita. Requisitos históricos em archive/messenger.
-0.3 Assistant: chat corporativo com RAG ACL, fontes, ferramentas autorizadas, sem acesso indiscriminado a mensagens privadas.
-0.4 Meetings: integração Maia Meet via contrato a validar; salas autorizadas, convites e sinalização; gravação somente com política.
-0.5 Automation: adaptadores ERP/CRM, eventos, workflows versionados, aprovação humana para ações de escrita, idempotência e reconciliação.
-Marketing: calendário editorial, rascunhos IA, revisão humana, templates e consentimento, segmentação, opt-out, limites e métricas. Status/Canais publicados manualmente; não usar automação não oficial. Coexistence não é garantida. Separar campanhas de atendimento e respeitar política Meta atual.
+# Modular Evolution
+0.2 Messenger: reuse identity, ACL, messages, attachments, and events; private/group/department conversations, presence, offline delivery via server, persistent ACK, cursor, PWA, and future desktop. LAN without internet with local server; server is a single point of failure to mitigate. Never mix internal and external messages without explicit authorization. Historical requirements in `archive/messenger`.
+0.3 Assistant: corporate chat with ACL RAG, sources, authorized tools, without indiscriminate access to private messages.
+0.4 Meetings: Maia Meet integration via contract to validate; authorized rooms, invites, and signaling; recording only with policy.
+0.5 Automation: ERP/CRM adapters, events, versioned workflows, human approval for write actions, idempotency, and reconciliation.
+Marketing: editorial calendar, AI drafts, human review, templates and consent, segmentation, opt-out, limits, and metrics. Status/Channels published manually; do not use unofficial automation. Coexistence is not guaranteed. Separate campaigns from support and comply with current Meta policy.
 ```mermaid
 flowchart TD
- C[Core identidade e eventos] --> W[WhatsApp 0.1]
+ C[Core Identity & Events] --> W[WhatsApp 0.1]
  C --> M[Messenger 0.2]
  C --> A[Assistant 0.3]
  C --> V[Meetings 0.4]
  C --> E[Automation 0.5]
- W --> K[Marketing futuro]
+ W --> K[Future Marketing]
 ```

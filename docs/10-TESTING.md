@@ -1,24 +1,25 @@
-# Estratégia de testes
-Unitários: estados, políticas, janela, normalização, schemas, RBAC. Integração com PostgreSQL/Redis reais em containers; E2E browser + simulador; contrato Meta com fixtures anonimizadas e staging oficial. Testes de falha e concorrência com barreiras determinísticas. CI: lint, typecheck, unit, integration, E2E, SCA, secret scan, build. Sem credenciais reais no CI.
-| ID | Cenário | Resultado esperado |
-|---|---|---|
-| T01 | webhook repetido 100 vezes | uma mensagem persistida |
-| T02 | crash após commit antes do ACK | reentrega sem duplicação |
-| T03 | dois atendentes assumem juntos | um vence, outro 409 |
-| T04 | LLM termina após handoff | resposta obsoleta descartada |
-| T05 | handoff durante envio externo | envio em curso registrado, nenhum novo bot |
-| T06 | timeout ambíguo Meta | UNKNOWN sem retry cego |
-| T07 | status fora de ordem | estado não regride |
-| T08 | janela expira na fila | bloquear envio livre |
-| T09 | tenant adversário | zero vazamento REST/WS/RAG/storage |
-| T10 | EICAR e scanner indisponível | quarentena |
-| T11 | Redis reinicia | DB recupera pendências |
-| T12 | LLM indisponível | atendimento humano continua |
-| T13 | opt-out concorrente | campanha não inicia após revogação confirmada |
-| T14 | echo app manual | suspender bot sem duplicar envio |
-| T15 | restore completo | medir RPO/RTO e integridade |
-| T16 | reconexão WS | cursor recupera eventos |
-| T17 | prompt injection | nenhuma ferramenta indevida |
-| T18 | 72h soak e 10 mil eventos | zero perda silenciosa no conjunto observado |
+# Testing Strategy
+Unit: states, policies, window, normalization, schemas, RBAC. Integration with real database/Redis in containers (or self-contained SQLite in F1 per ADR-0004); E2E browser + simulator; Meta contract with anonymized fixtures and official staging. Failure and concurrency tests with deterministic barriers. CI: lint, typecheck, unit, integration, E2E, SCA, secret scan, build. No real credentials in CI.
 
-Carga inicial: 100 atendentes simulados, 10 mil eventos, P95 API interna texto <200 ms em LAN de teste (excluir Meta/LLM), medir throughput, CPU, RAM, disco, lag e erros. Registrar hardware, versão, dataset, script e resultados. Homologação: todos testes críticos aprovados, nenhum risco crítico aberto, backup restaurado, piloto com aprovação Elton. Não confundir metas com resultados.
+| ID | Scenario | Expected Result |
+|---|---|---|
+| T01 | webhook repeated 100 times | one message persisted |
+| T02 | crash after commit before ACK | redelivery without duplication |
+| T03 | two attendants claim simultaneously | one wins, other gets 409 |
+| T04 | LLM finishes after handoff | stale reply discarded |
+| T05 | handoff during external send | in-flight send recorded, no new bot |
+| T06 | ambiguous Meta timeout | `UNKNOWN` without blind retry |
+| T07 | out-of-order status | state never regresses |
+| T08 | window expires in queue | block free-form send |
+| T09 | adversarial tenant | zero leak REST/WS/RAG/storage |
+| T10 | EICAR and unavailable scanner | quarantine |
+| T11 | Redis restarts | DB recovers pending work |
+| T12 | LLM unavailable | human handling continues |
+| T13 | concurrent opt-out | campaign does not start after confirmed revocation |
+| T14 | manual app echo | suspend bot without duplicate send |
+| T15 | full restore | measure RPO/RTO and integrity |
+| T16 | WS reconnect | cursor recovers events |
+| T17 | prompt injection | no unauthorized tool executed |
+| T18 | 72h soak and 10k events | zero silent loss in observed set |
+
+Initial load target: 100 simulated attendants, 10k events, P95 internal text API <200 ms on test LAN (excluding Meta/LLM); measure throughput, CPU, RAM, disk, lag, and errors. Record hardware, version, dataset, script, and results. Certification: all critical tests passed, no open critical risks, backup restored, pilot approved by Elton. Do not confuse targets with results.

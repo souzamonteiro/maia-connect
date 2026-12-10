@@ -1,9 +1,8 @@
-# Dados e protocolo
+# Data and Protocol
+## Entities
+All business entities have `tenant_id`; composite foreign keys prevent cross-tenant references. UUIDs for identities, UTC timestamps.
 
-## Entidades
-Todas as entidades empresariais têm tenant_id; chaves estrangeiras compostas impedem referências cruzadas. UUIDs para identidades, timestamps UTC.
-
-| Entidade | Campos essenciais |
+| Entity | Essential Fields |
 |---|---|
 | users | id, tenant_id, login, password_hash, status, role |
 | sessions | id, user_id, token_hash, expires_at, revoked_at |
@@ -17,28 +16,28 @@ Todas as entidades empresariais têm tenant_id; chaves estrangeiras compostas im
 | outbox | id, event_type, payload, attempts, next_attempt_at, processed_at |
 | audit_events | id, actor_id, action, target_id, result, timestamp |
 
-Unique (tenant_id, conversation_id, seq) e (tenant_id, sender_id, client_id). Índices para histórico, membros e outbox pendente. Migrações versionadas. Retenção de mensagens e arquivos definida com a empresa.
+Unique `(tenant_id, conversation_id, seq)` and `(tenant_id, sender_id, client_id)`. Indexes for history, members, and pending outbox. Versioned migrations. Message and file retention defined with the company.
 
 ## API v1
-POST /auth/login, POST /auth/logout, GET /me; GET /directory; GET/POST /conversations; POST/DELETE /conversations/:id/members/:userId; GET /conversations/:id/messages?after_seq=0&limit=100; POST /conversations/:id/messages; POST /conversations/:id/receipts; POST /files; GET /files/:id; GET /admin/users; POST /admin/users; PATCH /admin/users/:id; GET /health/live e /health/ready (detalhes internos protegidos).
+`POST /auth/login`, `POST /auth/logout`, `GET /me`; `GET /directory`; `GET/POST /conversations`; `POST/DELETE /conversations/:id/members/:userId`; `GET /conversations/:id/messages?after_seq=0&limit=100`; `POST /conversations/:id/messages`; `POST /conversations/:id/receipts`; `POST /files`; `GET /files/:id`; `GET /admin/users`; `POST /admin/users`; `PATCH /admin/users/:id`; `GET /health/live` and `/health/ready` (internal details protected).
 
-Mensagens: {client_id, body, attachment_ids}. Resposta 201 após commit, ou 200 para repetição idêntica; 409 se mesma chave com conteúdo diferente. 401 sem sessão, 403/404 conforme política de ocultação, 413 tamanho, 429 limite. Validar schema de todas as entradas.
+Messages: `{client_id, body, attachment_ids}`. Response `201` after commit, or `200` on identical retry; `409` if same key with different content. `401` without session, `403/404` per hiding policy, `413` size, `429` rate limit. Validate schema for all inputs.
 
-## Entrega
+## Delivery
 ```mermaid
 sequenceDiagram
- participant C as Cliente
+ participant C as Client
  participant A as API
  participant D as PostgreSQL
  participant W as Worker
- participant R as Destinatário
- C->>A: POST mensagem + client_id
- A->>D: transação: autorização, seq, mensagem, outbox
+ participant R as Recipient
+ C->>A: POST message + client_id
+ A->>D: transaction: authorization, seq, message, outbox
  D-->>A: commit
- A-->>C: ACK persistido
- W->>D: consumir outbox
- W-->>R: evento message.created
- R->>A: recibo delivered/read
+ A-->>C: Persisted ACK
+ W->>D: consume outbox
+ W-->>R: event message.created
+ R->>A: delivered/read receipt
 ```
 
-Sequência monotônica por conversa, alocada sob lock transacional. Eventos WebSocket são notificações pelo menos uma vez; cliente deduplica por message_id e busca lacunas via REST. Ao reconectar, sincronizar a partir do último cursor, inclusive após suspensão. Recibos monotônicos, limitados ao histórico autorizado. Persistido não significa entregue nem lido. Presença efêmera com heartbeat e TTL; nunca inferir leitura por presença. Worker usa leases/retry com backoff e fila de falhas monitorada; duplicação de eventos é tolerada. Revalidar associação e sessão antes de cada envio de evento. Histórico após entrada/saída de grupo segue política explícita, padrão sem acesso a mensagens anteriores à entrada e sem acesso após revogação.
+Monotonic sequence per conversation, allocated under transactional lock. WebSocket events are at-least-once notifications; client deduplicates by `message_id` and fetches gaps via REST. On reconnect, sync from last cursor, including after sleep. Monotonic receipts, bounded by authorized history. Persisted does not mean delivered or read. Ephemeral presence with heartbeat and TTL; never infer read from presence. Worker uses leases/retry with backoff and monitored dead-letter queue; event duplication is tolerated. Revalidate membership and session before each event push. History after group join/leave follows explicit policy, defaulting to no access to messages prior to join and no access after revocation.

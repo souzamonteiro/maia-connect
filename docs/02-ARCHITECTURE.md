@@ -1,38 +1,38 @@
-# Arquitetura
-Monólito modular com processos API e worker; banco como autoridade. Adaptadores externos substituíveis. Dependências apontam para domínio; domínio não importa Fastify, BullMQ ou SDKs. Frontend usa REST para comandos e WebSocket para notificações; reconcilia pelo cursor REST após reconexão.
+# Architecture
+Modular monolith with API and worker processes; database as authority. Replaceable external adapters. Dependencies point inward to the domain; domain does not import Fastify, BullMQ, or SDKs. Frontend uses REST for commands and WebSocket for notifications; reconciles via REST cursor after reconnect.
 ```mermaid
 flowchart LR
- C[Cliente WhatsApp] --> M[Meta Cloud API]
- M --> G[Nginx e webhook]
- G --> A[API Fastify]
- A --> P[(PostgreSQL)]
- P --> W[Worker inbox e outbox]
- W --> E[Motor de conversa]
- E --> L[Gateway LLM]
+ C[WhatsApp Customer] --> M[Meta Cloud API]
+ M --> G[Nginx & Webhook]
+ G --> A[Fastify API]
+ A --> P[(Database)]
+ P --> W[Inbox & Outbox Worker]
+ W --> E[Conversation Engine]
+ E --> L[LLM Gateway]
  E --> R[Maia RAG]
  E --> P
  W --> M
- H[Atendente web] --> A
+ H[Web Attendant] --> A
  A --> H
  W --> Q[Redis BullMQ]
- W --> S[Armazenamento privado e ClamAV]
+ W --> S[Private Storage & ClamAV]
 ```
 ```mermaid
 flowchart TD
- subgraph VPS[Zona pública]
- N[Nginx] --> API[API e worker]
+ subgraph VPS[Public Zone]
+ N[Nginx] --> API[API & Worker]
  end
- subgraph PRIVATE[Zona privada]
- DB[(PostgreSQL)]
+ subgraph PRIVATE[Private Zone]
+ DB[(Database)]
  RED[(Redis)]
- OBJ[Arquivos]
+ OBJ[Files]
  end
  API --> DB
  API --> RED
  API --> OBJ
- API --> EDGE[Maia Edge ou VPN]
- EDGE --> LOCAL[Ollama e ERP local]
+ API --> EDGE[Maia Edge or VPN]
+ EDGE --> LOCAL[Ollama & Local ERP]
 ```
-VPS ou servidor local com ingresso HTTPS público controlado. Não publicar banco, Redis, Ollama ou ERP. Separar ambientes e credenciais. API e worker podem compartilhar imagem, não memória. PostgreSQL inbox/outbox é durável; Redis perdido não perde mensagens. Worker recupera registros pendentes por polling e leases. Escalar por tenant/conversa mantendo serialização de decisões. Sem dependência de IA para atendimento manual.
+VPS or local server with controlled public HTTPS ingress. Do not expose database, Redis, Ollama, or ERP publicly. Separate environments and credentials. API and worker may share an image, not memory. Database inbox/outbox is durable; losing Redis does not lose messages. Worker recovers pending records via polling and leases. Scale by tenant/conversation while preserving decision serialization. No AI dependency for manual handling.
 
-Workspace alvo: apps/api, apps/worker, apps/web; packages/domain, contracts, persistence, identity, whatsapp, llm, rag, workflows, simulator, observability; migrations, tests, deploy. Cada módulo possui interface pública e testes. Não criar serviços separados sem ADR.
+Target workspace: `apps/api`, `apps/worker`, `apps/web`; `packages/domain`, `contracts`, `persistence`, `identity`, `whatsapp`, `llm`, `rag`, `workflows`, `simulator`, `observability`; `migrations`, `tests`, `deploy`. Each module has a public interface and tests. Do not create separate services without an ADR.
