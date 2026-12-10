@@ -26,6 +26,8 @@ import {
 import { LocalSimulatorService } from '@maia/simulator';
 import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_JS } from './console.js';
 
+import { registerWhatsAppWebhook, type WhatsAppWebhookCredentials } from './whatsapp-webhook.js';
+
 export const SESSION_COOKIE_NAME = 'maia_session';
 
 declare module 'fastify' {
@@ -39,6 +41,7 @@ export interface BuildAppOptions {
   sqlite: SqliteDatabase;
   whatsappMode?: 'simulator' | 'whatsapp';
   cookieSecure?: boolean;
+  whatsappWebhook?: WhatsAppWebhookCredentials;
   sessionTtlSeconds?: number;
 }
 
@@ -547,6 +550,16 @@ export async function buildApp(options: BuildAppOptions) {
     const ctx = requireAuth(request, 'simulator:use');
     return { items: inboxOutboxRepo.listOutboxByTenant(ctx.tenantId) };
   });
+
+  if (whatsappMode === 'whatsapp') {
+    const credentials = options.whatsappWebhook;
+    if (!credentials?.appSecret.trim() || !credentials.verifyToken.trim()) {
+      throw new Error('WhatsApp webhook credentials are required in whatsapp mode');
+    }
+    await app.register(async (scope) => {
+      registerWhatsAppWebhook(scope, options.sqlite, credentials);
+    });
+  }
 
   return app;
 }

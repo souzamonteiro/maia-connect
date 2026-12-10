@@ -1,6 +1,6 @@
 # Maia Connect — Project TODO & Phase Tracker
 
-> Local F1 verification: `6` test files, `14/14` passing. The npm dependency audit reported zero vulnerabilities.
+> Local verification through F2 webhook ingress: `7` test files, `18/18` passing. The npm dependency audit reported zero vulnerabilities.
 > Current mode: **Self-contained SQLite (`node:sqlite`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`)**.
 
 ---
@@ -19,7 +19,7 @@
 - [x] Monorepo workspace (`npm workspaces`, TypeScript `strict: true`, `package-lock.json`, CI workflow `.github/workflows/ci.yml`)
 - [x] `@maia/domain`: conversation state machine (`BOT`, `QUEUED`, `HUMAN`, `CLOSED`), `expected_epoch` fencing, RBAC deny-by-default, `ChannelOutboundTransport` port
 - [x] `@maia/contracts`: `application/problem+json`, simulator inbound validation (`ajv`), initial `contracts/openapi-v1.json`
-- [x] `@maia/persistence`: forward-only SQLite migrations (`0001`–`0006`), `WAL` + `BEGIN IMMEDIATE`, composite FKs `(tenant_id, id)`, append-only `audit_logs` triggers, scoped repositories
+- [x] `@maia/persistence`: forward-only SQLite migrations (`0001`–`0007`), `WAL` + `BEGIN IMMEDIATE`, composite FKs `(tenant_id, id)`, append-only `audit_logs` triggers, scoped repositories
 - [x] `@maia/identity`: `node:crypto` `scrypt` hashing, SHA-256 revocable sessions, `HttpOnly` cookies, tenant derived strictly from session
 - [x] `@maia/observability`: `pino` logger with secret/PII redaction, `/health/live`, `/health/ready`
 - [x] `@maia/simulator`: deterministic inbound deduplication (`provider, account, event_key`), contact identity scoping (never merge by name), epoch-fenced outbox dispatch, `UNKNOWN` timeout simulation
@@ -28,15 +28,16 @@
 - [x] Unit & integration tests (`tests/unit/*`, `tests/integration/*`): T01, T03, T04, T06, T09 (SQLite), T11 (simulator lease recovery), T12, RBAC, append-only audit
 - [x] Document all implemented F1 `/v1` endpoints and the simulator workflow endpoint in OpenAPI
 - [ ] Add OpenAPI coverage for new F3 endpoints as they ship
-- [ ] Formal PR and review gate before advancing to F2. See the local review in `docs/10-TESTING.md`.
+- [x] F1 review, PR #1 merged, and main CI passed. See `docs/10-TESTING.md`.
 - [x] Retain single-host SQLite and define SQLite-specific security and recovery controls (ADR 0004)
 
 ---
 
 ## F2 — Official WhatsApp Channel (Meta Cloud API)
 - [ ] Validate official Meta Cloud API Graph version, permissions, templates, and Coexistence docs (`docs/14-REFERENCES.md`)
-- [ ] Implement `packages/whatsapp` (`MetaWhatsAppAdapter` implementing `ChannelOutboundTransport` + `GET/POST /webhooks/whatsapp` with raw-body HMAC SHA-256)
-- [ ] Unknown event quarantine and alerting without commercial side effects
+- [x] Implement `GET/POST /webhooks/whatsapp` with raw-body HMAC SHA-256, SQLite batch persistence, and fixture tests (T01/T02 ingress)
+- [ ] Implement WhatsApp inbox processing and `MetaWhatsAppAdapter` implementing `ChannelOutboundTransport`
+- [x] Quarantine unsupported and unrouted webhook events and emit structured warning counts
 - [ ] 24h UTC customer service window tracking & template-only enforcement outside window (T08)
 - [ ] Media pipeline: server-side download, real MIME/size validation, quarantine, ClamAV fail-closed scan, short-lived authorized URLs (T10)
 - [ ] Delivery status progression (`sent`, `delivered`, `read`, `failed`) without out-of-order regression (T07)

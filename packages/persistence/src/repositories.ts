@@ -225,6 +225,16 @@ export class ChannelRepository {
     return row ? mapChannel(row) : null;
   }
 
+  findActiveWhatsAppRoute(account: string, number: string, db: DatabaseSync): Channel | null {
+    const row = db.prepare(
+      `SELECT channels.* FROM channels
+       JOIN tenants ON tenants.id = channels.tenant_id
+       WHERE channels.provider = 'whatsapp' AND channels.external_account = ?
+         AND channels.external_number = ? AND channels.active = 1 AND tenants.status = 'active'`
+    ).get(account, number) as Record<string, unknown> | undefined;
+    return row ? mapChannel(row) : null;
+  }
+
   listByTenant(tenantId: string): Channel[] {
     const rows = this.sqlite.db
       .prepare(
@@ -779,15 +789,16 @@ export class InboxOutboxRepository {
     account: string;
     eventKey: string;
     payload: unknown;
-  }): { id: string; duplicated: boolean } {
+    quarantineCode?: string;
+  }, db: DatabaseSync = this.sqlite.db): { id: string; duplicated: boolean } {
     const id = randomUUID();
     const now = new Date().toISOString();
-    const res = this.sqlite.db
+    const res = db
       .prepare(
         `INSERT INTO inbox (
           id, tenant_id, provider, account, event_key, payload_json,
-          state, attempts, next_attempt_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'PENDING', 0, ?, ?)
+          state, error_code, attempts, next_attempt_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
         ON CONFLICT(provider, account, event_key) DO NOTHING`
       )
       .run(
@@ -797,12 +808,14 @@ export class InboxOutboxRepository {
         params.account,
         params.eventKey,
         JSON.stringify(params.payload),
+        params.quarantineCode ? 'QUARANTINED' : 'PENDING',
+        params.quarantineCode ?? null,
         now,
         now
       );
 
     if (res.changes === 0) {
-      const existing = this.sqlite.db
+      const existing = db
         .prepare(
           `SELECT id FROM inbox WHERE provider = ? AND account = ? AND event_key = ?`
         )
@@ -812,7 +825,14 @@ export class InboxOutboxRepository {
     return { id, duplicated: false };
   }
 
-  claimNextInbox(leaseOwner: string, leaseSeconds = 30): InboxItem | null {
+  recordWhatsAppReceipt(digest: string, unrouted: number, db: DatabaseSync): boolean {
+    return db.prepare(
+      `INSERT INTO whatsapp_webhook_receipts (digest, unrouted_count, received_at)
+       VALUES (?, ?, ?) ON CONFLICT(digest) DO NOTHING`
+    ).run(digest, unrouted, new Date().toISOString()).changes > 0;
+  }
+
+  claimNextInbox(leaseOwner: string, provider: Provider, leaseSeconds = 30): InboxItem | null {
     return this.sqlite.withImmediateTransaction((db) => {
       const now = new Date();
       const nowIso = now.toISOString();
@@ -820,11 +840,11 @@ export class InboxOutboxRepository {
       const row = db
         .prepare(
           `SELECT * FROM inbox
-           WHERE (state = 'PENDING' AND next_attempt_at <= ?)
-              OR (state = 'PROCESSING' AND lease_until <= ?)
+           WHERE provider = ? AND ((state = 'PENDING' AND next_attempt_at <= ?)
+              OR (state = 'PROCESSING' AND lease_until <= ?))
            ORDER BY created_at ASC LIMIT 1`
         )
-        .get(nowIso, nowIso) as Record<string, unknown> | undefined;
+        .get(provider, nowIso, nowIso) as Record<string, unknown> | undefined;
 
       if (!row) return null;
 

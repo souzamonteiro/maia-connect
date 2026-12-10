@@ -59,7 +59,7 @@ export class PollingWorker {
     let inboxProcessed = false;
     let outboxDispatched = false;
 
-    const inboxItem = this.inboxOutbox.claimNextInbox(this.workerId);
+    const inboxItem = this.inboxOutbox.claimNextInbox(this.workerId, 'simulator');
     if (inboxItem) {
       try {
         this.simulator.processInboxItem(inboxItem);
@@ -103,7 +103,7 @@ export class PollingWorker {
     let botEvaluated = false;
     let outboxDispatched = false;
 
-    const inboxItem = this.inboxOutbox.claimNextInbox(this.workerId);
+    const inboxItem = this.inboxOutbox.claimNextInbox(this.workerId, 'simulator');
     if (inboxItem) {
       try {
         const result = this.simulator.processInboxItem(inboxItem);

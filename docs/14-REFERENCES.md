@@ -7,3 +7,9 @@
 - https://www.gov.br/anpd/pt-br — LGPD guidance.
 
 Reference links, not an up-to-date audit. Agents must verify current documentation and record version/date and limitations before real integration. Maia RAG, Edge, and Meet contracts depend on inspecting their respective projects.
+
+## F2 ingress references verified on 2026-12-10
+
+- [Meta Webhooks setup and payload validation](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/) documents verification query parameters and the SHA-256 app-secret signature.
+- [WhatsApp incoming webhook payload](https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/webhooks/whatsapp-incoming-webhook-payload) defines the WABA entry ID and business phone number ID used to resolve routes.
+- [Graph API overview](https://developers.facebook.com/docs/graph-api/) lists v27.0. The inbound webhook does not make versioned Graph API requests. The outbound version and permissions must be confirmed for the staging app before enabling sends.

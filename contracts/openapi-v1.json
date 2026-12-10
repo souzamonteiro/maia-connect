@@ -3,7 +3,7 @@
   "info": {
     "title": "Maia Connect Internal API",
     "version": "0.1.0",
-    "description": "Implemented F1 HTTP endpoints and the simulator workflow prototype."
+    "description": "Implemented F1 HTTP endpoints, the simulator workflow prototype, and F2 WhatsApp webhook ingress."
   },
   "security": [
     {
@@ -1126,6 +1126,151 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/webhooks/whatsapp": {
+      "get": {
+        "summary": "Verify a Meta WhatsApp webhook subscription",
+        "description": "Available in WhatsApp mode. The verification token is configured on the server.",
+        "security": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hub.mode",
+            "required": true,
+            "schema": {
+              "const": "subscribe"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hub.verify_token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "hub.challenge",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain-text challenge exactly as received",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "post": {
+        "summary": "Accept a signed WhatsApp webhook batch into SQLite",
+        "description": "Available in WhatsApp mode. The signature covers the original request bytes. Routed text and status events are enqueued; unsupported or unrouted events are quarantined. No processing is required before acknowledgment.",
+        "security": [],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Hub-Signature-256",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[a-fA-F0-9]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "object",
+                  "entry"
+                ],
+                "properties": {
+                  "object": {
+                    "const": "whatsapp_business_account"
+                  },
+                  "entry": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "changes"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9]{1,32}$"
+                        },
+                        "changes": {
+                          "type": "array",
+                          "minItems": 1
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Receipt and routed events committed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "const": "OK"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "422": {
             "$ref": "#/components/responses/Error422"
