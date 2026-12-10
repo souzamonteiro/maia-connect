@@ -1,5 +1,5 @@
 # Data and Internal Contracts
-Internal UUIDs, mandatory `tenant_id`, UTC `timestamptz`, composite FKs `tenant+id` to prevent cross-tenant references. RLS as defense in depth with transactional context and non-bypass role (in PostgreSQL; see ADR-0004 for self-contained SQLite F1 mode); negative tests. Forward-only migrations with backup and expand/contract strategy. Do not store secrets in regular tables.
+Use internal UUIDs, mandatory `tenant_id` for tenant-owned data, UTC timestamps stored as ISO 8601 text, and composite foreign keys where defined to constrain tenant-owned references. SQLite tenant isolation relies on session-derived tenant identity, resource authorization, tenant-scoped queries, and negative isolation tests. See ADR 0004. Forward-only migrations with backup and expand/contract strategy. Do not store secrets in regular tables.
 ```mermaid
 erDiagram
  TENANT ||--o{ USER : owns

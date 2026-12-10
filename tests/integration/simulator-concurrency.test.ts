@@ -39,7 +39,8 @@ describe('Simulator deduplication, concurrency, and epoch fencing', () => {
       tenantId: tenant.id,
       provider: 'simulator',
       externalAccount: 'sim-acc',
-      externalNumber: '551188887777'
+      externalNumber: '551188887777',
+      secretRef: 'internal-ref'
     });
 
     const att1 = await identity.createUser({
@@ -121,14 +122,14 @@ describe('Simulator deduplication, concurrency, and epoch fencing', () => {
         method: 'POST',
         url: `/v1/conversations/${conv.id}/claim`,
         cookies: { [SESSION_COOKIE_NAME]: cookie1 },
-        headers: { 'idempotency-key': 'claim-att1' },
+        headers: { 'idempotency-key': 'shared-claim-key' },
         payload: { expected_epoch: 2 }
       }),
       app.inject({
         method: 'POST',
         url: `/v1/conversations/${conv.id}/claim`,
         cookies: { [SESSION_COOKIE_NAME]: cookie2 },
-        headers: { 'idempotency-key': 'claim-att2' },
+        headers: { 'idempotency-key': 'shared-claim-key' },
         payload: { expected_epoch: 2 }
       })
     ]);
@@ -137,6 +138,23 @@ describe('Simulator deduplication, concurrency, and epoch fencing', () => {
     expect(statuses).toEqual([200, 409]);
 
     const winnerCookie = claim1.statusCode === 200 ? cookie1 : cookie2;
+
+    const losingCookie = claim1.statusCode === 200 ? cookie2 : cookie1;
+    const release = await app.inject({
+      method: 'POST',
+      url: `/v1/conversations/${conv.id}/release`,
+      cookies: { [SESSION_COOKIE_NAME]: losingCookie },
+      headers: { 'idempotency-key': 'release-1' },
+      payload: { expected_epoch: 3 }
+    });
+    expect(release.statusCode).toBe(409);
+    expect(release.json().code).toBe('NOT_ASSIGNED_OPERATOR');
+
+    const channelList = await app.inject({
+      url: '/v1/channels',
+      cookies: { [SESSION_COOKIE_NAME]: winnerCookie }
+    });
+    expect(channelList.json().items[0]).not.toHaveProperty('secretRef');
 
     // Send manual message idempotently
     const send1 = await app.inject({
@@ -158,8 +176,27 @@ describe('Simulator deduplication, concurrency, and epoch fencing', () => {
     expect(sendDup.statusCode).toBe(200);
     expect(sendDup.json().deduplicated).toBe(true);
 
-    // Worker dispatches outbox in simulator
-    expect(worker.tick().outboxDispatched).toBe(true);
+    const foreignReplay = await app.inject({
+      method: 'POST',
+      url: `/v1/conversations/${conv.id}/messages`,
+      cookies: { [SESSION_COOKIE_NAME]: losingCookie },
+      headers: { 'idempotency-key': 'msg-req-1' },
+      payload: { body: 'Olá! Vou assumir seu orçamento.' }
+    });
+    expect(foreignReplay.statusCode).toBe(409);
+    expect(foreignReplay.json().code).toBe('IDEMPOTENCY_CONFLICT');
+
+    // T11: Simulate a worker stopping after claiming the send, before dispatch.
+    const expired = new InboxOutboxRepository(sqlite).claimNextOutbox('stopped-worker', 0);
+    expect(expired?.state).toBe('SENDING');
+
+    const reopened = new SqliteDatabase({ path: join(tmpDir, 'sim.sqlite') });
+    try {
+      expect(new PollingWorker(reopened).tick().outboxDispatched).toBe(true);
+      expect(new PollingWorker(reopened).tick().outboxDispatched).toBe(false);
+    } finally {
+      reopened.close();
+    }
     const outboxRes = await app.inject({
       method: 'GET',
       url: '/v1/simulator/outbox',
@@ -182,6 +219,8 @@ describe('Simulator deduplication, concurrency, and epoch fencing', () => {
     const claimedOutbox = inboxOutbox.claimNextOutbox('test-worker')!;
     const ambiguous = sim.dispatchOutboxItem(claimedOutbox, { simulateAmbiguousTimeout: true });
     expect(ambiguous.state).toBe('UNKNOWN');
+    expect(sim.dispatchOutboxItem(claimedOutbox)).toEqual(ambiguous);
+    expect(runMigrations(sqlite)).toEqual([]);
 
     await app.close();
   });

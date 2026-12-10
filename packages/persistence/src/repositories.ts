@@ -419,8 +419,9 @@ export class ConversationRepository {
     expectedEpoch: number;
     toState: ConversationState;
     assignedUserId?: string | null;
-  }): Conversation {
-    return this.sqlite.withImmediateTransaction((db) => {
+    actorUserId?: string;
+  }, db?: DatabaseSync): Conversation {
+    const run = (db: DatabaseSync): Conversation => {
       const row = db
         .prepare(`SELECT * FROM conversations WHERE tenant_id = ? AND id = ?`)
         .get(params.tenantId, params.conversationId) as Record<string, unknown> | undefined;
@@ -429,6 +430,9 @@ export class ConversationRepository {
       }
       const current = mapConversation(row);
       assertExpectedEpoch(current.epoch, params.expectedEpoch);
+      if (params.actorUserId && current.state === 'HUMAN' && current.assignedUserId !== params.actorUserId) {
+        throw new ConflictError('Conversation is assigned to another operator', 'NOT_ASSIGNED_OPERATOR');
+      }
       assertValidTransition(current.state, params.toState);
 
       const now = new Date().toISOString();
@@ -479,7 +483,8 @@ export class ConversationRepository {
         assignedUserId: nextAssigned,
         updatedAt: now
       };
-    });
+    };
+    return db ? run(db) : this.sqlite.withImmediateTransaction(run);
   }
 
   /**
@@ -503,10 +508,6 @@ export class ConversationRepository {
         | Record<string, unknown>
         | undefined;
 
-      if (existingMsg) {
-        return { message: mapMessage(existingMsg), deduplicated: true };
-      }
-
       const convRow = db
         .prepare(`SELECT * FROM conversations WHERE tenant_id = ? AND id = ?`)
         .get(params.tenantId, params.conversationId) as Record<string, unknown> | undefined;
@@ -514,6 +515,13 @@ export class ConversationRepository {
         throw new NotFoundError('Conversation not found', 'CONVERSATION_NOT_FOUND');
       }
       const conv = mapConversation(convRow);
+      if (existingMsg) {
+        const sender = existingMsg.sender_user_id;
+        if (sender !== params.userId || existingMsg.body !== params.body) {
+          throw new ConflictError('Idempotency key already used for another request', 'IDEMPOTENCY_CONFLICT');
+        }
+        return { message: mapMessage(existingMsg), deduplicated: true };
+      }
       if (conv.state !== 'HUMAN' || conv.assignedUserId !== params.userId) {
         throw new ConflictError(
           'Conversation must be claimed in HUMAN state by the sending operator',
@@ -535,8 +543,8 @@ export class ConversationRepository {
       db.prepare(
         `INSERT INTO messages (
           id, tenant_id, conversation_id, seq, direction, actor, body,
-          provider_message_id, client_request_id, created_at
-        ) VALUES (?, ?, ?, ?, 'outbound', 'human', ?, NULL, ?, ?)`
+          provider_message_id, client_request_id, created_at, sender_user_id
+        ) VALUES (?, ?, ?, ?, 'outbound', 'human', ?, NULL, ?, ?, ?)`
       ).run(
         messageId,
         params.tenantId,
@@ -544,7 +552,8 @@ export class ConversationRepository {
         nextSeq,
         params.body,
         params.clientRequestId,
-        now
+        now,
+        params.userId
       );
 
       db.prepare(
@@ -859,11 +868,18 @@ export class InboxOutboxRepository {
       const now = new Date();
       const nowIso = now.toISOString();
       const leaseUntil = new Date(now.getTime() + leaseSeconds * 1000).toISOString();
+      // An expired external attempt may already have reached its provider.
+      db.prepare(
+        `UPDATE outbox
+         SET state = 'UNKNOWN', error_code = 'EXPIRED_SEND_LEASE', lease_owner = NULL,
+             lease_until = NULL, updated_at = ?
+         WHERE provider <> 'simulator' AND state = 'SENDING' AND lease_until <= ?`
+      ).run(nowIso, nowIso);
       const row = db
         .prepare(
           `SELECT * FROM outbox
            WHERE (state = 'PENDING' AND next_attempt_at <= ?)
-              OR (state = 'SENDING' AND lease_until <= ?)
+              OR (provider = 'simulator' AND state = 'SENDING' AND lease_until <= ?)
            ORDER BY created_at ASC LIMIT 1`
         )
         .get(nowIso, nowIso) as Record<string, unknown> | undefined;

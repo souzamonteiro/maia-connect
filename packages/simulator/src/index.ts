@@ -200,6 +200,20 @@ export class LocalSimulatorService implements ChannelOutboundTransport {
     options: SimulatorDispatchOptions = {}
   ): { state: 'ACCEPTED' | 'CANCELLED' | 'UNKNOWN'; providerMessageId: string | null } {
     return this.sqlite.withImmediateTransaction((db) => {
+      const outbox = db.prepare(
+        `SELECT state, provider_message_id FROM outbox
+         WHERE tenant_id = ? AND id = ? AND conversation_id = ? AND message_id = ?
+           AND expected_epoch = ? AND provider = 'simulator'`
+      ).get(item.tenantId, item.id, item.conversationId, item.messageId, item.expectedEpoch) as
+        | { state: OutboxItem['state']; provider_message_id: string | null }
+        | undefined;
+      if (outbox?.state === 'ACCEPTED' || outbox?.state === 'UNKNOWN' || outbox?.state === 'CANCELLED') {
+        return { state: outbox.state, providerMessageId: outbox.provider_message_id };
+      }
+      if (outbox?.state !== 'SENDING') {
+        return { state: 'CANCELLED', providerMessageId: null };
+      }
+
       const now = new Date().toISOString();
       const conv = db
         .prepare(`SELECT epoch FROM conversations WHERE tenant_id = ? AND id = ?`)

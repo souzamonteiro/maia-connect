@@ -1,5 +1,5 @@
 # Testing Strategy
-Unit: states, policies, window, normalization, schemas, RBAC. Integration with real database/Redis in containers (or self-contained SQLite in F1 per ADR-0004); E2E browser + simulator; Meta contract with anonymized fixtures and official staging. Failure and concurrency tests with deterministic barriers. CI: lint, typecheck, unit, integration, E2E, SCA, secret scan, build. No real credentials in CI.
+Unit: states, policies, window, normalization, schemas, RBAC. Integration with real SQLite and enabled native services; E2E browser + simulator; Meta contract with anonymized fixtures and official staging. Failure and concurrency tests with deterministic barriers. CI: lint, typecheck, unit, integration, E2E, SCA, secret scan, build. No real credentials in CI.
 
 | ID | Scenario | Expected Result |
 |---|---|---|
@@ -13,13 +13,21 @@ Unit: states, policies, window, normalization, schemas, RBAC. Integration with r
 | T08 | window expires in queue | block free-form send |
 | T09 | adversarial tenant | zero leak REST/WS/RAG/storage |
 | T10 | EICAR and unavailable scanner | quarantine |
-| T11 | Redis restarts | DB recovers pending work |
+| T11 | SQLite worker restarts after claiming work | Durable pending records and expired internal leases recover. Ambiguous external attempts enter review. |
 | T12 | LLM unavailable | human handling continues |
 | T13 | concurrent opt-out | campaign does not start after confirmed revocation |
 | T14 | manual app echo | suspend bot without duplicate send |
-| T15 | full restore | measure RPO/RTO and integrity |
+| T15 | Restore a consistent SQLite snapshot and its attachments on an isolated host | Integrity and foreign-key checks pass, work is reconciled, and measured RPO/RTO meet approved targets |
 | T16 | WS reconnect | cursor recovers events |
 | T17 | prompt injection | no unauthorized tool executed |
 | T18 | 72h soak and 10k events | zero silent loss in observed set |
 
 Initial load target: 100 simulated attendants, 10k events, P95 internal text API <200 ms on test LAN (excluding Meta/LLM); measure throughput, CPU, RAM, disk, lag, and errors. Record hardware, version, dataset, script, and results. Certification: all critical tests passed, no open critical risks, backup restored, pilot approved by Elton. Do not confuse targets with results.
+
+## F1 local review
+
+- High, resolved in F1. Conversation command receipts previously shared a tenant-wide key scope and committed after the transition. Receipts are now scoped to the operator and committed with the epoch change and audit entry. Manual message replays require the original operator and identical content. Migration 0006 records the sender for new messages. Pre-migration manual messages remain readable and replay of their keys returns a conflict because their sender cannot be verified. Pre-migration transition receipts are outside the new operator scope. Stale retries are fenced by the conversation epoch.
+- High, resolved for simulator recovery. Repeat simulator dispatch returns the terminal result already recorded. Expired external send leases move to `UNKNOWN`. External transport fencing, persistence of delivery results, and reconciliation remain F2 gates.
+- Medium, resolved in F1. The channel API excludes internal secret references. Request logging uses the registered route rather than the raw URL. Migration version checks now run inside the same SQLite transaction as the migration.
+- Open. Conversation reads remain tenant-scoped for the simulator. Department and queue authorization for the operator desk requires the F3 REST and WebSocket isolation matrix. SQLite has no native RLS.
+- Evidence. A clean typecheck, build, and local suite passed (6 files, 14 tests). The OpenAPI check matched 19 registered operations and compiled 50 request, response, and parameter schemas with Ajv 2020. The SQLite 0005-to-0006 upgrade and repeat startup passed, including the foreign-key check. The npm audit reported zero vulnerabilities. Formal PR review and real-provider tests remain outstanding.
