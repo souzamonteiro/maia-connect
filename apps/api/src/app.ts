@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
@@ -5,6 +6,7 @@ import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { createProblemDetails } from '@maia/contracts';
 import {
+  ConflictError,
   DomainError,
   UnauthorizedError,
   ValidationError,
@@ -42,7 +44,11 @@ export interface BuildAppOptions {
 
 export async function buildApp(options: BuildAppOptions) {
   const logger = createLogger('maia-api');
-  const app = Fastify({ loggerInstance: logger, trustProxy: false });
+  const app = Fastify({
+    loggerInstance: logger,
+    trustProxy: false,
+    disableRequestLogging: true,
+  });
 
   const whatsappMode = options.whatsappMode ?? 'simulator';
   const cookieSecure = options.cookieSecure ?? false;
@@ -65,6 +71,15 @@ export async function buildApp(options: BuildAppOptions) {
       typeof headerVal === 'string' && headerVal.length > 0 ? headerVal : randomUUID();
   });
 
+  app.addHook('onResponse', async (request, reply) => {
+    request.log.info({
+      method: request.method,
+      route: request.routeOptions?.url,
+      statusCode: reply.statusCode,
+      responseTime: reply.elapsedTime
+    }, 'Request completed');
+  });
+
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof DomainError) {
       const problem = createProblemDetails({
@@ -72,7 +87,7 @@ export async function buildApp(options: BuildAppOptions) {
         title: error.name,
         detail: error.message,
         code: error.code,
-        instance: request.url,
+        instance: request.url.split('?', 1)[0] ?? request.url,
         correlationId: request.correlationId
       });
       return reply.status(error.statusCode).type('application/problem+json').send(problem);
@@ -81,14 +96,14 @@ export async function buildApp(options: BuildAppOptions) {
     const fastifyErr = error as { statusCode?: number; message?: string };
     const status = fastifyErr.statusCode && fastifyErr.statusCode >= 400 ? fastifyErr.statusCode : 500;
     if (status >= 500) {
-      request.log.error({ err: error, correlationId: request.correlationId }, 'Unhandled error');
+      request.log.error({ errorName: error instanceof Error ? error.name : 'Error', status }, 'Unhandled error');
     }
     const problem = createProblemDetails({
       status,
       title: status >= 500 ? 'Internal Server Error' : 'Bad Request',
       detail: status >= 500 ? 'An unexpected error occurred' : (fastifyErr.message ?? 'Invalid request'),
       code: status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST',
-      instance: request.url,
+      instance: request.url.split('?', 1)[0] ?? request.url,
       correlationId: request.correlationId
     });
     return reply.status(status).type('application/problem+json').send(problem);
@@ -129,39 +144,47 @@ export async function buildApp(options: BuildAppOptions) {
   }
 
   function executeIdempotent<T>(
-    tenantId: string,
+    ctx: AuthContext,
     scope: string,
     key: string,
+    expectedEpoch: number,
     reply: FastifyReply,
-    fn: () => { statusCode: number; body: T }
+    fn: (db: DatabaseSync) => { statusCode: number; body: T }
   ): FastifyReply {
-    const existing = options.sqlite.db
-      .prepare(
+    const actorScope = `user:${ctx.userId}:${scope}`;
+    const result = options.sqlite.withImmediateTransaction((db) => {
+      const existing = db.prepare(
         `SELECT status_code, response_json FROM idempotency_keys
          WHERE tenant_id = ? AND scope = ? AND idempotency_key = ?`
-      )
-      .get(tenantId, scope, key) as { status_code: number; response_json: string } | undefined;
+      ).get(ctx.tenantId, actorScope, key) as
+        | { status_code: number; response_json: string }
+        | undefined;
 
-    if (existing) {
-      return reply.status(existing.status_code).send(JSON.parse(existing.response_json));
-    }
+      if (existing) {
+        const stored = JSON.parse(existing.response_json) as { expectedEpoch: number; body: T };
+        if (stored.expectedEpoch !== expectedEpoch) {
+          throw new ConflictError('Idempotency key already used for another request', 'IDEMPOTENCY_CONFLICT');
+        }
+        return { statusCode: existing.status_code, body: stored.body };
+      }
 
-    const result = fn();
-    options.sqlite.db
-      .prepare(
+      const outcome = fn(db);
+      db.prepare(
         `INSERT INTO idempotency_keys (tenant_id, scope, idempotency_key, status_code, response_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(tenant_id, scope, idempotency_key) DO NOTHING`
-      )
-      .run(
-        tenantId,
-        scope,
-        key,
-        result.statusCode,
-        JSON.stringify(result.body),
-        new Date().toISOString()
-      );
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(ctx.tenantId, actorScope, key, outcome.statusCode,
+        JSON.stringify({ expectedEpoch, body: outcome.body }), new Date().toISOString());
+      return outcome;
+    });
     return reply.status(result.statusCode).send(result.body);
+  }
+
+  function integerQuery(value: string | undefined, fallback: number, minimum: number): number {
+    const number = value === undefined ? fallback : Number(value);
+    if ((value !== undefined && !/^\d+$/.test(value)) || !Number.isSafeInteger(number) || number < minimum) {
+      throw new ValidationError('Query parameter must be an integer in range', 'INVALID_QUERY');
+    }
+    return number;
   }
 
   // Health probes
@@ -174,7 +197,12 @@ export async function buildApp(options: BuildAppOptions) {
   }
 
   app.get('/health/ready', async (_request, reply) => {
-    const dbOk = options.sqlite.ping();
+    let dbOk = false;
+    try {
+      dbOk = options.sqlite.ping();
+    } catch {
+      app.log.warn('SQLite readiness check failed');
+    }
     if (!dbOk) {
       return reply.status(503).send({ status: 'unavailable', db: false });
     }
@@ -184,7 +212,9 @@ export async function buildApp(options: BuildAppOptions) {
   // Auth routes
   app.post('/v1/auth/login', async (request, reply) => {
     const body = request.body as { email?: string; password?: string; tenant_slug?: string } | null;
-    if (!body?.email || !body?.password || !body?.tenant_slug) {
+    if (typeof body?.email !== 'string' || !body.email ||
+        typeof body.password !== 'string' || !body.password ||
+        typeof body.tenant_slug !== 'string' || !body.tenant_slug) {
       throw new ValidationError('email, password, and tenant_slug are required');
     }
     const { rawToken, context, expiresAt } = await identity.login({
@@ -236,8 +266,9 @@ export async function buildApp(options: BuildAppOptions) {
           result: 'success',
           correlationId: request.correlationId
         });
-      } catch {
-        // Session already invalid/expired; still clear cookie
+      } catch (error) {
+        if (!(error instanceof UnauthorizedError)) throw error;
+        // An invalid or expired session still needs a cleared cookie.
       }
     }
     reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
@@ -259,14 +290,17 @@ export async function buildApp(options: BuildAppOptions) {
   // Channels
   app.get('/v1/channels', async (request) => {
     const ctx = requireAuth(request, 'channel:read');
-    return { items: channelRepo.listByTenant(ctx.tenantId) };
+    return { items: channelRepo.listByTenant(ctx.tenantId).map(({ secretRef: _secretRef, ...channel }) => channel) };
   });
 
   // Conversations
   app.get('/v1/conversations', async (request) => {
     const ctx = requireAuth(request, 'conversation:read');
     const query = request.query as { state?: ConversationState; limit?: string };
-    const limit = query.limit ? Number(query.limit) : 50;
+    if (query.state !== undefined && !['BOT', 'QUEUED', 'HUMAN', 'CLOSED'].includes(query.state)) {
+      throw new ValidationError('Invalid conversation state', 'INVALID_QUERY');
+    }
+    const limit = integerQuery(query.limit, 50, 1);
     return { items: convRepo.listByTenant(ctx.tenantId, query.state, limit) };
   });
 
@@ -274,7 +308,7 @@ export async function buildApp(options: BuildAppOptions) {
     const ctx = requireAuth(request, 'conversation:read');
     const params = request.params as { id: string };
     const query = request.query as { after?: string };
-    const afterSeq = query.after ? Number(query.after) : 0;
+    const afterSeq = integerQuery(query.after, 0, 0);
     return { items: convRepo.listMessages(ctx.tenantId, params.id, afterSeq) };
   });
 
@@ -294,14 +328,15 @@ export async function buildApp(options: BuildAppOptions) {
     if (typeof body?.expected_epoch !== 'number') {
       throw new ValidationError('expected_epoch is required');
     }
-    return executeIdempotent(ctx.tenantId, `claim:${params.id}`, key, reply, () => {
+    return executeIdempotent(ctx, `claim:${params.id}`, key, body.expected_epoch, reply, (db) => {
       const updated = convRepo.transitionState({
         tenantId: ctx.tenantId,
         conversationId: params.id,
         expectedEpoch: body.expected_epoch!,
+        actorUserId: ctx.userId,
         toState: 'HUMAN',
         assignedUserId: ctx.userId
-      });
+      }, db);
       auditRepo.append({
         tenantId: ctx.tenantId,
         actorUserId: ctx.userId,
@@ -311,7 +346,7 @@ export async function buildApp(options: BuildAppOptions) {
         result: 'success',
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
-      });
+      }, db);
       return { statusCode: 200, body: updated };
     });
   });
@@ -324,13 +359,14 @@ export async function buildApp(options: BuildAppOptions) {
     if (typeof body?.expected_epoch !== 'number') {
       throw new ValidationError('expected_epoch is required');
     }
-    return executeIdempotent(ctx.tenantId, `handoff:${params.id}`, key, reply, () => {
+    return executeIdempotent(ctx, `handoff:${params.id}`, key, body.expected_epoch, reply, (db) => {
       const updated = convRepo.transitionState({
         tenantId: ctx.tenantId,
         conversationId: params.id,
         expectedEpoch: body.expected_epoch!,
+        actorUserId: ctx.userId,
         toState: 'QUEUED'
-      });
+      }, db);
       auditRepo.append({
         tenantId: ctx.tenantId,
         actorUserId: ctx.userId,
@@ -340,7 +376,7 @@ export async function buildApp(options: BuildAppOptions) {
         result: 'success',
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
-      });
+      }, db);
       return { statusCode: 200, body: updated };
     });
   });
@@ -353,13 +389,14 @@ export async function buildApp(options: BuildAppOptions) {
     if (typeof body?.expected_epoch !== 'number') {
       throw new ValidationError('expected_epoch is required');
     }
-    return executeIdempotent(ctx.tenantId, `release:${params.id}`, key, reply, () => {
+    return executeIdempotent(ctx, `release:${params.id}`, key, body.expected_epoch, reply, (db) => {
       const updated = convRepo.transitionState({
         tenantId: ctx.tenantId,
         conversationId: params.id,
         expectedEpoch: body.expected_epoch!,
+        actorUserId: ctx.userId,
         toState: 'QUEUED'
-      });
+      }, db);
       auditRepo.append({
         tenantId: ctx.tenantId,
         actorUserId: ctx.userId,
@@ -369,7 +406,7 @@ export async function buildApp(options: BuildAppOptions) {
         result: 'success',
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
-      });
+      }, db);
       return { statusCode: 200, body: updated };
     });
   });
@@ -382,13 +419,14 @@ export async function buildApp(options: BuildAppOptions) {
     if (typeof body?.expected_epoch !== 'number') {
       throw new ValidationError('expected_epoch is required');
     }
-    return executeIdempotent(ctx.tenantId, `resume:${params.id}`, key, reply, () => {
+    return executeIdempotent(ctx, `resume:${params.id}`, key, body.expected_epoch, reply, (db) => {
       const updated = convRepo.transitionState({
         tenantId: ctx.tenantId,
         conversationId: params.id,
         expectedEpoch: body.expected_epoch!,
+        actorUserId: ctx.userId,
         toState: 'BOT'
-      });
+      }, db);
       auditRepo.append({
         tenantId: ctx.tenantId,
         actorUserId: ctx.userId,
@@ -398,7 +436,7 @@ export async function buildApp(options: BuildAppOptions) {
         result: 'success',
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
-      });
+      }, db);
       return { statusCode: 200, body: updated };
     });
   });
@@ -411,13 +449,14 @@ export async function buildApp(options: BuildAppOptions) {
     if (typeof body?.expected_epoch !== 'number') {
       throw new ValidationError('expected_epoch is required');
     }
-    return executeIdempotent(ctx.tenantId, `close:${params.id}`, key, reply, () => {
+    return executeIdempotent(ctx, `close:${params.id}`, key, body.expected_epoch, reply, (db) => {
       const updated = convRepo.transitionState({
         tenantId: ctx.tenantId,
         conversationId: params.id,
         expectedEpoch: body.expected_epoch!,
+        actorUserId: ctx.userId,
         toState: 'CLOSED'
-      });
+      }, db);
       auditRepo.append({
         tenantId: ctx.tenantId,
         actorUserId: ctx.userId,
@@ -427,7 +466,7 @@ export async function buildApp(options: BuildAppOptions) {
         result: 'success',
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
-      });
+      }, db);
       return { statusCode: 200, body: updated };
     });
   });
@@ -437,7 +476,7 @@ export async function buildApp(options: BuildAppOptions) {
     const key = requireIdempotencyKey(request);
     const params = request.params as { id: string };
     const body = request.body as { body?: string } | null;
-    if (!body?.body || body.body.trim().length === 0) {
+    if (typeof body?.body !== 'string' || body.body.trim().length === 0) {
       throw new ValidationError('body is required');
     }
     const result = convRepo.sendManualMessage({
@@ -454,14 +493,14 @@ export async function buildApp(options: BuildAppOptions) {
   app.get('/v1/audit', async (request) => {
     const ctx = requireAuth(request, 'audit:read');
     const query = request.query as { limit?: string };
-    const limit = query.limit ? Number(query.limit) : 50;
+    const limit = integerQuery(query.limit, 50, 1);
     return { items: auditRepo.listByTenant(ctx.tenantId, limit) };
   });
 
   // Local simulator routes
   app.post('/v1/simulator/inbound', async (request, reply) => {
     if (whatsappMode !== 'simulator') {
-      throw new DomainError('Simulator disabled in current mode', 'SIMULATOR_DISABLED', 403);
+      throw new DomainError('SIMULATOR_DISABLED', 'Simulator disabled in current mode', 403);
     }
     const ctx = requireAuth(request, 'simulator:use');
     const res = simulator.injectInbound(ctx.tenantId, request.body);
@@ -470,12 +509,12 @@ export async function buildApp(options: BuildAppOptions) {
 
   app.post('/v1/simulator/conversations/:id/inbound', async (request, reply) => {
     if (whatsappMode !== 'simulator') {
-      throw new DomainError('Simulator disabled in current mode', 'SIMULATOR_DISABLED', 403);
+      throw new DomainError('SIMULATOR_DISABLED', 'Simulator disabled in current mode', 403);
     }
     const ctx = requireAuth(request, 'simulator:use');
     const params = request.params as { id: string };
     const body = request.body as { body?: string } | null;
-    if (!body?.body || body.body.trim().length === 0) {
+    if (typeof body?.body !== 'string' || body.body.trim().length === 0) {
       throw new ValidationError('body is required');
     }
     const conv = convRepo.getById(ctx.tenantId, params.id);
@@ -486,7 +525,7 @@ export async function buildApp(options: BuildAppOptions) {
       .prepare(`SELECT type, value, scope FROM contact_identities WHERE tenant_id = ? AND contact_id = ? LIMIT 1`)
       .get(ctx.tenantId, conv.contactId) as { type: 'phone_e164' | 'bsuid' | 'username' | 'simulator_id'; value: string; scope: string } | undefined;
     if (!channelRow || !identityRow) {
-      throw new DomainError('Simulator channel or contact identity not found', 'NOT_FOUND', 404);
+      throw new DomainError('NOT_FOUND', 'Simulator channel or contact identity not found', 404);
     }
     const res = simulator.injectInbound(ctx.tenantId, {
       event_key: `conv-${conv.id.slice(0, 8)}-${Date.now()}-${randomUUID().slice(0, 6)}`,
@@ -503,7 +542,7 @@ export async function buildApp(options: BuildAppOptions) {
 
   app.get('/v1/simulator/outbox', async (request) => {
     if (whatsappMode !== 'simulator') {
-      throw new DomainError('Simulator disabled in current mode', 'SIMULATOR_DISABLED', 403);
+      throw new DomainError('SIMULATOR_DISABLED', 'Simulator disabled in current mode', 403);
     }
     const ctx = requireAuth(request, 'simulator:use');
     return { items: inboxOutboxRepo.listOutboxByTenant(ctx.tenantId) };

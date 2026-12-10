@@ -16,11 +16,6 @@ export function runMigrations(
     ) STRICT;
   `);
 
-  const appliedRows = sqlite.db
-    .prepare('SELECT version FROM schema_migrations')
-    .all() as Array<{ version: string }>;
-  const applied = new Set(appliedRows.map((r) => r.version));
-
   const files = readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
@@ -28,18 +23,19 @@ export function runMigrations(
   const newlyApplied: string[] = [];
 
   for (const file of files) {
-    if (applied.has(file)) {
-      continue;
-    }
     const sql = readFileSync(join(migrationsDir, file), 'utf8');
-    sqlite.withImmediateTransaction((db) => {
+    const applied = sqlite.withImmediateTransaction((db) => {
+      if (db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(file)) {
+        return false;
+      }
       db.exec(sql);
       db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
         file,
         new Date().toISOString()
       );
+      return true;
     });
-    newlyApplied.push(file);
+    if (applied) newlyApplied.push(file);
   }
 
   return newlyApplied;

@@ -11,3 +11,5 @@ coverage/
 *.sqlite-wal
 *.sqlite-shm
 data/
+
+*.tsbuildinfo
