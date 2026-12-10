@@ -1,5 +1,5 @@
 import type { LlmDecision, LlmGenerateInput, OllamaConfig } from './types.js';
-import { validateAndEvaluateAiOutput } from './validator.js';
+import { buildWorkflowResponseSchema, validateAndEvaluateAiOutput } from './validator.js';
 
 const OLLAMA_FORMAT_SCHEMA = {
   type: 'object',
@@ -81,8 +81,17 @@ export class OllamaGateway {
       return { kind: 'handoff', reason: 'LLM_CIRCUIT_OPEN' };
     }
 
+    const basePrompt = input.workflowDefinition?.systemPrompt ?? SYSTEM_PROMPT;
+    const fieldsStateBlock = input.collectedFields
+      ? `\n\nEstado atual dos campos já coletados (NÃO pergunte novamente o que já não é null; pergunte apenas o que ainda está null):\n${JSON.stringify(input.collectedFields)}`
+      : '';
+
+    const ollamaSchema = input.workflowDefinition
+      ? buildWorkflowResponseSchema(input.workflowDefinition.fields, { forOllamaGrammar: true })
+      : OLLAMA_FORMAT_SCHEMA;
+
     const messages = [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: `${basePrompt}${fieldsStateBlock}` },
       ...input.history.slice(-10).map((turn) => ({
         role: turn.role === 'customer' ? 'user' : 'assistant',
         content: turn.body
@@ -97,7 +106,7 @@ export class OllamaGateway {
         body: JSON.stringify({
           model: this.model,
           stream: false,
-          format: OLLAMA_FORMAT_SCHEMA,
+          format: ollamaSchema,
           options: {
             num_predict: this.maxTokens,
             temperature: 0.2
@@ -120,7 +129,7 @@ export class OllamaGateway {
 
       this.consecutiveFailures = 0;
       this.circuitOpenUntil = 0;
-      return validateAndEvaluateAiOutput(content);
+      return validateAndEvaluateAiOutput(content, input.workflowDefinition?.fields);
     } catch {
       this.recordFailure();
       return { kind: 'handoff', reason: 'LLM_UNAVAILABLE' };

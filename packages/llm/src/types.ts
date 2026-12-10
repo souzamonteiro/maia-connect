@@ -1,3 +1,5 @@
+import type { WorkflowDefinition } from '@maia/domain';
+
 export interface QuoteFields {
   quantity: number | null;
   dimensions: string | null;
@@ -17,7 +19,7 @@ export interface AiStructuredResponse {
   intent: string;
   answer: string;
   evidence_ids: string[];
-  fields: QuoteFields;
+  fields: Record<string, string | number | null>;
   handoff_reason: string | null;
   proposed_tool?: ProposedTool | null;
 }
@@ -30,6 +32,8 @@ export interface LlmMessageTurn {
 export interface LlmGenerateInput {
   conversationId: string;
   history: LlmMessageTurn[];
+  workflowDefinition?: WorkflowDefinition | null;
+  collectedFields?: Record<string, string | number | null> | null;
 }
 
 export type LlmDecision =

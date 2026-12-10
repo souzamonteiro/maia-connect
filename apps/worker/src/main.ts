@@ -9,7 +9,7 @@ const pollIntervalMs = Number(process.env.WORKER_POLL_MS ?? 250);
 const llmProvider = process.env.LLM_PROVIDER ?? 'disabled';
 const ollamaBaseUrl = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
 const ollamaModel = process.env.OLLAMA_MODEL ?? 'qwen2.5:3b';
-const ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS ?? 20000);
+const ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS ?? 45000);
 const ollamaMaxTokens = Number(process.env.OLLAMA_MAX_TOKENS ?? 512);
 
 const sqlite = new SqliteDatabase({ path: sqlitePath });

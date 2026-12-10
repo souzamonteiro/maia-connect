@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import type { ChannelOutboundTransport, Provider } from '@maia/domain';
 import type { LlmDecision, LlmGenerateInput } from '@maia/llm';
 import {
   ConversationRepository,
   InboxOutboxRepository,
+  WorkflowRepository,
   type SqliteDatabase
 } from '@maia/persistence';
 import { LocalSimulatorService } from '@maia/simulator';
@@ -14,27 +16,45 @@ export interface LlmAdapter {
 export class PollingWorker {
   private readonly inboxOutbox: InboxOutboxRepository;
   private readonly conversations: ConversationRepository;
+  private readonly workflows: WorkflowRepository;
   private readonly simulator: LocalSimulatorService;
+  private readonly transports: Map<Provider, ChannelOutboundTransport>;
   private readonly llm: LlmAdapter | undefined;
   readonly workerId: string;
 
   constructor(
     private readonly sqlite: SqliteDatabase,
-    options?: { workerId?: string; llm?: LlmAdapter } | string
+    options?:
+      | {
+          workerId?: string;
+          llm?: LlmAdapter;
+          transports?: ChannelOutboundTransport[];
+        }
+      | string
   ) {
+    this.simulator = new LocalSimulatorService(sqlite);
+    this.transports = new Map<Provider, ChannelOutboundTransport>();
+
     if (typeof options === 'string') {
       this.workerId = options;
       this.llm = undefined;
     } else {
       this.workerId = options?.workerId ?? `worker-${randomUUID().slice(0, 8)}`;
       this.llm = options?.llm;
+      for (const t of options?.transports ?? []) {
+        this.transports.set(t.provider, t);
+      }
     }
+    if (!this.transports.has('simulator')) {
+      this.transports.set('simulator', this.simulator);
+    }
+
     this.inboxOutbox = new InboxOutboxRepository(sqlite);
     this.conversations = new ConversationRepository(sqlite);
-    this.simulator = new LocalSimulatorService(sqlite);
+    this.workflows = new WorkflowRepository(sqlite);
   }
 
-  /** Synchronous tick for inbox normalization and outbox dispatch (backward-compatible). */
+  /** Synchronous tick for inbox normalization and outbox dispatch. */
   tick(): { inboxProcessed: boolean; outboxDispatched: boolean } {
     let inboxProcessed = false;
     let outboxDispatched = false;
@@ -55,14 +75,25 @@ export class PollingWorker {
 
     const outboxItem = this.inboxOutbox.claimNextOutbox(this.workerId);
     if (outboxItem) {
-      this.simulator.dispatchOutboxItem(outboxItem);
-      outboxDispatched = true;
+      const transport = this.transports.get(outboxItem.provider as Provider);
+      if (transport) {
+        void transport.dispatch({
+          outboxId: outboxItem.id,
+          tenantId: outboxItem.tenantId,
+          conversationId: outboxItem.conversationId,
+          messageId: outboxItem.messageId,
+          expectedEpoch: outboxItem.expectedEpoch,
+          provider: outboxItem.provider as Provider,
+          payloadJson: outboxItem.payloadJson
+        });
+        outboxDispatched = true;
+      }
     }
 
     return { inboxProcessed, outboxDispatched };
   }
 
-  /** Async tick that also invokes the configured LLM gateway when a conversation is in BOT state. */
+  /** Async tick that evaluates BOT conversations with tenant workflow memory and dispatches outbox. */
   async tickAsync(): Promise<{
     inboxProcessed: boolean;
     botEvaluated: boolean;
@@ -84,6 +115,11 @@ export class PollingWorker {
             botEvaluated = true;
             const snapshotEpoch = conv.epoch;
             const messages = this.conversations.listMessages(conv.tenantId, conv.id, 0, 20);
+            const wfDef = this.workflows.getActiveDefinition(conv.tenantId);
+            const wfInst = wfDef
+              ? this.workflows.getOrCreateInstance(conv.tenantId, conv.id, wfDef)
+              : null;
+
             const decision = await this.llm.generateReply({
               conversationId: conv.id,
               history: messages
@@ -91,17 +127,65 @@ export class PollingWorker {
                 .map((m) => ({
                   role: m.actor as 'customer' | 'bot' | 'human',
                   body: m.body
-                }))
+                })),
+              workflowDefinition: wfDef,
+              collectedFields: wfInst?.fields ?? null
             });
 
             if (decision.kind === 'reply') {
-              this.conversations.enqueueBotReply({
-                tenantId: conv.tenantId,
-                conversationId: conv.id,
-                expectedEpoch: snapshotEpoch,
-                body: decision.response.answer
-              });
+              let completed = false;
+              if (wfDef && wfInst) {
+                const updated = this.workflows.mergeFields({
+                  tenantId: conv.tenantId,
+                  conversationId: conv.id,
+                  extractedFields: decision.response.fields
+                });
+                if (updated) {
+                  const requiredKeys = wfDef.fields.filter((f) => f.required).map((f) => f.key);
+                  completed =
+                    requiredKeys.length > 0 &&
+                    requiredKeys.every(
+                      (k) => updated.fields[k] !== null && updated.fields[k] !== undefined
+                    );
+                  if (completed) {
+                    this.workflows.mergeFields({
+                      tenantId: conv.tenantId,
+                      conversationId: conv.id,
+                      extractedFields: {},
+                      nextState: 'COMPLETED'
+                    });
+                  }
+                }
+              }
+
+              if (completed) {
+                const completionBody =
+                  wfDef?.completionMessage ??
+                  'Obrigado! Recebemos todas as informações e estamos encaminhando seu atendimento para nossa equipe.';
+                this.conversations.handoffBySystem({
+                  tenantId: conv.tenantId,
+                  conversationId: conv.id,
+                  expectedEpoch: snapshotEpoch,
+                  reason: 'WORKFLOW_COMPLETED',
+                  optionalReplyBody: completionBody
+                });
+              } else {
+                this.conversations.enqueueBotReply({
+                  tenantId: conv.tenantId,
+                  conversationId: conv.id,
+                  expectedEpoch: snapshotEpoch,
+                  body: decision.response.answer
+                });
+              }
             } else {
+              if (wfDef && wfInst && decision.response?.fields) {
+                this.workflows.mergeFields({
+                  tenantId: conv.tenantId,
+                  conversationId: conv.id,
+                  extractedFields: decision.response.fields,
+                  nextState: 'HANDOFF'
+                });
+              }
               this.conversations.handoffBySystem({
                 tenantId: conv.tenantId,
                 conversationId: conv.id,
@@ -125,8 +209,19 @@ export class PollingWorker {
 
     const outboxItem = this.inboxOutbox.claimNextOutbox(this.workerId);
     if (outboxItem) {
-      this.simulator.dispatchOutboxItem(outboxItem);
-      outboxDispatched = true;
+      const transport = this.transports.get(outboxItem.provider as Provider);
+      if (transport) {
+        await transport.dispatch({
+          outboxId: outboxItem.id,
+          tenantId: outboxItem.tenantId,
+          conversationId: outboxItem.conversationId,
+          messageId: outboxItem.messageId,
+          expectedEpoch: outboxItem.expectedEpoch,
+          provider: outboxItem.provider as Provider,
+          payloadJson: outboxItem.payloadJson
+        });
+        outboxDispatched = true;
+      }
     }
 
     return { inboxProcessed, botEvaluated, outboxDispatched };

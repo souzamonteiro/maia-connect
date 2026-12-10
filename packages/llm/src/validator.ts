@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { WorkflowFieldDefinition } from '@maia/domain';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { AiStructuredResponse, LlmDecision } from './types.js';
 
@@ -16,13 +17,53 @@ const SCHEMA_PATH = join(
 export const aiResponseSchema = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8')) as Record<string, unknown>;
 
 const ajv = new Ajv2020({ allErrors: true, removeAdditional: false });
-const validateFn = ajv.compile<AiStructuredResponse>(aiResponseSchema);
+const defaultValidateFn = ajv.compile<AiStructuredResponse>(aiResponseSchema);
+
+export function buildWorkflowResponseSchema(
+  fields: WorkflowFieldDefinition[],
+  options: { forOllamaGrammar?: boolean } = {}
+): Record<string, unknown> {
+  const gbnf = Boolean(options.forOllamaGrammar);
+  const properties: Record<string, unknown> = {};
+  const required: string[] = [];
+  for (const field of fields) {
+    required.push(field.key);
+    properties[field.key] =
+      field.type === 'integer'
+        ? gbnf
+          ? { type: ['integer', 'null'] }
+          : { type: ['integer', 'null'], minimum: 1 }
+        : { type: ['string', 'null'] };
+  }
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['intent', 'answer', 'evidence_ids', 'fields', 'handoff_reason'],
+    properties: {
+      intent: gbnf ? { type: 'string' } : { type: 'string', maxLength: 100 },
+      answer: gbnf ? { type: 'string' } : { type: 'string', maxLength: 4000 },
+      evidence_ids: gbnf
+        ? { type: 'array', items: { type: 'string' } }
+        : { type: 'array', items: { type: 'string' }, maxItems: 20 },
+      fields: {
+        type: 'object',
+        additionalProperties: false,
+        required,
+        properties
+      },
+      handoff_reason: { type: ['string', 'null'] }
+    }
+  };
+}
 
 /**
- * Validates raw LLM JSON against contracts/ai-response.schema.json and deterministic rules.
- * Any schema failure, empty answer, tool proposal, or explicit handoff_reason routes to human queue.
+ * Validates raw LLM JSON against contracts/ai-response.schema.json (or a tenant workflow schema)
+ * and deterministic rules. Any schema failure, empty answer, tool proposal, or handoff_reason routes to QUEUED.
  */
-export function validateAndEvaluateAiOutput(rawText: string): LlmDecision {
+export function validateAndEvaluateAiOutput(
+  rawText: string,
+  customFields?: WorkflowFieldDefinition[]
+): LlmDecision {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -30,7 +71,11 @@ export function validateAndEvaluateAiOutput(rawText: string): LlmDecision {
     return { kind: 'handoff', reason: 'INVALID_LLM_JSON' };
   }
 
-  if (!validateFn(parsed)) {
+  const validator = customFields
+    ? ajv.compile<AiStructuredResponse>(buildWorkflowResponseSchema(customFields))
+    : defaultValidateFn;
+
+  if (!validator(parsed)) {
     return { kind: 'handoff', reason: 'SCHEMA_VALIDATION_FAILED' };
   }
 

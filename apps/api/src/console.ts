@@ -78,6 +78,11 @@ export const CONSOLE_HTML = `<!doctype html>
         </div>
 
         <div class="card">
+          <h2>Ficha / Orçamento Coletado (Workflow)</h2>
+          <pre id="workflow-box" class="muted" style="white-space:pre-wrap;margin:0">Selecione uma conversa</pre>
+        </div>
+
+        <div class="card">
           <h2>Outbox (Simulador)</h2>
           <ul id="outbox-list" class="list compact"></ul>
         </div>
@@ -205,7 +210,10 @@ async function selectConversation(c) {
 }
 
 async function loadMessages(c) {
-  const data = await api('/v1/conversations/' + c.id + '/messages');
+  const [data, wf] = await Promise.all([
+    api('/v1/conversations/' + c.id + '/messages'),
+    api('/v1/conversations/' + c.id + '/workflow').catch(() => ({ item: null }))
+  ]);
   const box = document.getElementById('messages-box');
   box.innerHTML = '';
   for (const m of data.items) {
@@ -214,6 +222,10 @@ async function loadMessages(c) {
     div.textContent = '#' + m.seq + ' [' + m.actor + ']: ' + m.body;
     box.appendChild(div);
   }
+  const wfBox = document.getElementById('workflow-box');
+  wfBox.textContent = wf.item
+    ? 'Estado: ' + wf.item.state + ' (rev ' + wf.item.revision + ')\\n' + JSON.stringify(wf.item.fields, null, 2)
+    : 'Sem workflow ativo';
 }
 
 document.getElementById('login-form').onsubmit = async (e) => {

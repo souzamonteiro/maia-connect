@@ -118,3 +118,56 @@ export interface Message {
   clientRequestId: string | null;
   createdAt: string;
 }
+
+export interface OutboundDispatchRequest {
+  outboxId: string;
+  tenantId: string;
+  conversationId: string;
+  messageId: string;
+  expectedEpoch: number;
+  provider: Provider;
+  payloadJson: string;
+}
+
+export interface OutboundDispatchResult {
+  state: 'ACCEPTED' | 'CANCELLED' | 'UNKNOWN' | 'FAILED';
+  providerMessageId: string | null;
+  errorCode?: string;
+}
+
+export interface ChannelOutboundTransport {
+  readonly provider: Provider;
+  dispatch(request: OutboundDispatchRequest): Promise<OutboundDispatchResult> | OutboundDispatchResult;
+}
+
+export interface WorkflowFieldDefinition {
+  key: string;
+  label: string;
+  type: 'integer' | 'string';
+  required: boolean;
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  tenantId: string;
+  name: string;
+  version: number;
+  systemPrompt: string;
+  fields: WorkflowFieldDefinition[];
+  completionMessage: string | null;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface WorkflowInstance {
+  id: string;
+  tenantId: string;
+  conversationId: string;
+  definitionId: string;
+  definitionVersion: number;
+  fields: Record<string, string | number | null>;
+  state: 'COLLECTING' | 'COMPLETED' | 'HANDOFF';
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+}

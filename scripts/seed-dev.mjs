@@ -4,7 +4,8 @@ import {
   ChannelRepository,
   runMigrations,
   SqliteDatabase,
-  TenantRepository
+  TenantRepository,
+  WorkflowRepository
 } from '../packages/persistence/dist/index.js';
 
 const sqlitePath = process.env.SQLITE_PATH ?? './data/maia-connect.sqlite';
@@ -13,6 +14,7 @@ runMigrations(sqlite);
 
 const tenants = new TenantRepository(sqlite);
 const channels = new ChannelRepository(sqlite);
+const workflows = new WorkflowRepository(sqlite);
 const identity = new IdentityService(sqlite);
 
 let tenant = tenants.getBySlug('piloto');
@@ -33,6 +35,31 @@ if (!existingChannel) {
     provider: 'simulator',
     externalAccount: 'sim-piloto-01',
     externalNumber: '5511999990001'
+  });
+}
+
+if (!workflows.getActiveDefinition(tenant.id)) {
+  workflows.createDefinition({
+    tenantId: tenant.id,
+    name: 'orcamento_etiquetas',
+    version: 1,
+    systemPrompt: `Você é o assistente comercial da Piloto Etiquetas.
+Regras:
+1. Responda em português (pt-BR), de forma cordial e objetiva.
+2. Colete os campos do orçamento e preencha "fields". NUNCA invente preços ou prazos.
+3. NÃO repita perguntas sobre campos que já estão preenchidos no estado atual.
+4. Só preencha "handoff_reason" se o cliente exigir preço imediato em reais, pedir atendente humano, ou tratar de reclamação/financeiro.`,
+    fields: [
+      { key: 'quantity', label: 'Quantidade', type: 'integer', required: true },
+      { key: 'dimensions', label: 'Dimensões', type: 'string', required: true },
+      { key: 'application', label: 'Aplicação/Superfície', type: 'string', required: true },
+      { key: 'temperature', label: 'Temperatura', type: 'string', required: false },
+      { key: 'finish', label: 'Acabamento/Material', type: 'string', required: true },
+      { key: 'artwork', label: 'Arte pronta', type: 'string', required: true },
+      { key: 'desired_deadline', label: 'Prazo desejado', type: 'string', required: false }
+    ],
+    completionMessage:
+      'Perfeito! Já coletamos todos os dados para o seu orçamento de etiquetas. Estou encaminhando seu atendimento para nossa equipe comercial responder em seguida.'
   });
 }
 

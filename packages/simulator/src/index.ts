@@ -7,7 +7,10 @@ import {
   initialConversationState,
   NotFoundError,
   ValidationError,
-  type ConversationState
+  type ChannelOutboundTransport,
+  type ConversationState,
+  type OutboundDispatchRequest,
+  type OutboundDispatchResult
 } from '@maia/domain';
 import {
   ChannelRepository,
@@ -24,7 +27,8 @@ export interface SimulatorDispatchOptions {
   simulateAmbiguousTimeout?: boolean;
 }
 
-export class LocalSimulatorService {
+export class LocalSimulatorService implements ChannelOutboundTransport {
+  readonly provider = 'simulator' as const;
   private readonly channels: ChannelRepository;
   private readonly contacts: ContactRepository;
   private readonly tenants: TenantRepository;
@@ -168,6 +172,22 @@ export class LocalSimulatorService {
       this.inboxOutbox.markInboxProcessed(item.id, db);
 
       return { conversationId, messageId, seq: nextSeq };
+    });
+  }
+
+  /** Implements ChannelOutboundTransport so the worker stays decoupled from simulator details. */
+  dispatch(request: OutboundDispatchRequest): OutboundDispatchResult {
+    return this.dispatchOutboxItem({
+      id: request.outboxId,
+      tenantId: request.tenantId,
+      conversationId: request.conversationId,
+      messageId: request.messageId,
+      expectedEpoch: request.expectedEpoch,
+      provider: request.provider,
+      payloadJson: request.payloadJson,
+      state: 'SENDING',
+      attempts: 1,
+      providerMessageId: null
     });
   }
 

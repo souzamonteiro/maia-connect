@@ -18,6 +18,7 @@ import {
   ChannelRepository,
   ConversationRepository,
   InboxOutboxRepository,
+  WorkflowRepository,
   type SqliteDatabase
 } from '@maia/persistence';
 import { LocalSimulatorService } from '@maia/simulator';
@@ -51,6 +52,7 @@ export async function buildApp(options: BuildAppOptions) {
   const channelRepo = new ChannelRepository(options.sqlite);
   const convRepo = new ConversationRepository(options.sqlite);
   const inboxOutboxRepo = new InboxOutboxRepository(options.sqlite);
+  const workflowRepo = new WorkflowRepository(options.sqlite);
   const simulator = new LocalSimulatorService(options.sqlite);
 
   await app.register(cookie);
@@ -274,6 +276,14 @@ export async function buildApp(options: BuildAppOptions) {
     const query = request.query as { after?: string };
     const afterSeq = query.after ? Number(query.after) : 0;
     return { items: convRepo.listMessages(ctx.tenantId, params.id, afterSeq) };
+  });
+
+  app.get('/v1/conversations/:id/workflow', async (request) => {
+    const ctx = requireAuth(request, 'conversation:read');
+    const params = request.params as { id: string };
+    convRepo.getById(ctx.tenantId, params.id);
+    const instance = workflowRepo.getInstanceByConversation(ctx.tenantId, params.id);
+    return { item: instance };
   });
 
   app.post('/v1/conversations/:id/claim', async (request, reply) => {

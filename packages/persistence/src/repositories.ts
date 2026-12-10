@@ -16,7 +16,10 @@ import {
   type Message,
   type OutboxState,
   type Provider,
-  type Tenant
+  type Tenant,
+  type WorkflowDefinition,
+  type WorkflowFieldDefinition,
+  type WorkflowInstance
 } from '@maia/domain';
 import type { SqliteDatabase } from './database.js';
 
@@ -962,5 +965,204 @@ function mapMessage(row: Record<string, unknown>): Message {
     providerMessageId: row.provider_message_id === null ? null : String(row.provider_message_id),
     clientRequestId: row.client_request_id === null ? null : String(row.client_request_id),
     createdAt: String(row.created_at)
+  };
+}
+
+export class WorkflowRepository {
+  constructor(private readonly sqlite: SqliteDatabase) {}
+
+  createDefinition(params: {
+    tenantId: string;
+    name: string;
+    version: number;
+    systemPrompt: string;
+    fields: WorkflowFieldDefinition[];
+    completionMessage?: string | null;
+  }): WorkflowDefinition {
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    const completionMessage = params.completionMessage ?? null;
+    this.sqlite.withImmediateTransaction((db) => {
+      db.prepare(`UPDATE workflow_definitions SET active = 0 WHERE tenant_id = ? AND active = 1`).run(
+        params.tenantId
+      );
+      db.prepare(
+        `INSERT INTO workflow_definitions (
+          id, tenant_id, name, version, system_prompt, fields_json, completion_message, active, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`
+      ).run(
+        id,
+        params.tenantId,
+        params.name,
+        params.version,
+        params.systemPrompt,
+        JSON.stringify(params.fields),
+        completionMessage,
+        createdAt
+      );
+    });
+    return {
+      id,
+      tenantId: params.tenantId,
+      name: params.name,
+      version: params.version,
+      systemPrompt: params.systemPrompt,
+      fields: params.fields,
+      completionMessage,
+      active: true,
+      createdAt
+    };
+  }
+
+  getActiveDefinition(tenantId: string): WorkflowDefinition | null {
+    const row = this.sqlite.db
+      .prepare(
+        `SELECT * FROM workflow_definitions
+         WHERE tenant_id = ? AND active = 1
+         ORDER BY version DESC LIMIT 1`
+      )
+      .get(tenantId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      tenantId: String(row.tenant_id),
+      name: String(row.name),
+      version: Number(row.version),
+      systemPrompt: String(row.system_prompt),
+      fields: JSON.parse(String(row.fields_json)) as WorkflowFieldDefinition[],
+      completionMessage: row.completion_message === null || row.completion_message === undefined ? null : String(row.completion_message),
+      active: Boolean(row.active),
+      createdAt: String(row.created_at)
+    };
+  }
+
+  getOrCreateInstance(
+    tenantId: string,
+    conversationId: string,
+    definition: WorkflowDefinition
+  ): WorkflowInstance {
+    return this.sqlite.withImmediateTransaction((db) => {
+      const existing = db
+        .prepare(
+          `SELECT * FROM workflow_instances WHERE tenant_id = ? AND conversation_id = ?`
+        )
+        .get(tenantId, conversationId) as Record<string, unknown> | undefined;
+      if (existing) {
+        return mapWorkflowInstance(existing);
+      }
+
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      const initialFields: Record<string, null> = {};
+      for (const f of definition.fields) {
+        initialFields[f.key] = null;
+      }
+
+      db.prepare(
+        `INSERT INTO workflow_instances (
+          id, tenant_id, conversation_id, definition_id, definition_version,
+          fields_json, state, revision, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'COLLECTING', 1, ?, ?)`
+      ).run(
+        id,
+        tenantId,
+        conversationId,
+        definition.id,
+        definition.version,
+        JSON.stringify(initialFields),
+        now,
+        now
+      );
+
+      return {
+        id,
+        tenantId,
+        conversationId,
+        definitionId: definition.id,
+        definitionVersion: definition.version,
+        fields: initialFields,
+        state: 'COLLECTING',
+        revision: 1,
+        createdAt: now,
+        updatedAt: now
+      };
+    });
+  }
+
+  getInstanceByConversation(tenantId: string, conversationId: string): WorkflowInstance | null {
+    const row = this.sqlite.db
+      .prepare(
+        `SELECT * FROM workflow_instances WHERE tenant_id = ? AND conversation_id = ?`
+      )
+      .get(tenantId, conversationId) as Record<string, unknown> | undefined;
+    return row ? mapWorkflowInstance(row) : null;
+  }
+
+  /**
+   * Merges newly extracted non-null fields into the workflow instance without overwriting
+   * previously collected values unless a new non-empty value is provided.
+   */
+  mergeFields(params: {
+    tenantId: string;
+    conversationId: string;
+    extractedFields: Record<string, string | number | null | undefined>;
+    nextState?: 'COLLECTING' | 'COMPLETED' | 'HANDOFF';
+  }): WorkflowInstance | null {
+    return this.sqlite.withImmediateTransaction((db) => {
+      const row = db
+        .prepare(
+          `SELECT * FROM workflow_instances WHERE tenant_id = ? AND conversation_id = ?`
+        )
+        .get(params.tenantId, params.conversationId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      const current = mapWorkflowInstance(row);
+      const merged: Record<string, string | number | null> = { ...current.fields };
+
+      for (const [key, val] of Object.entries(params.extractedFields)) {
+        if (val !== null && val !== undefined && String(val).trim() !== '') {
+          merged[key] = val;
+        }
+      }
+
+      const now = new Date().toISOString();
+      const nextState = params.nextState ?? current.state;
+      const nextRevision = current.revision + 1;
+
+      db.prepare(
+        `UPDATE workflow_instances
+         SET fields_json = ?, state = ?, revision = ?, updated_at = ?
+         WHERE tenant_id = ? AND conversation_id = ?`
+      ).run(
+        JSON.stringify(merged),
+        nextState,
+        nextRevision,
+        now,
+        params.tenantId,
+        params.conversationId
+      );
+
+      return {
+        ...current,
+        fields: merged,
+        state: nextState,
+        revision: nextRevision,
+        updatedAt: now
+      };
+    });
+  }
+}
+
+function mapWorkflowInstance(row: Record<string, unknown>): WorkflowInstance {
+  return {
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    conversationId: String(row.conversation_id),
+    definitionId: String(row.definition_id),
+    definitionVersion: Number(row.definition_version),
+    fields: JSON.parse(String(row.fields_json)) as Record<string, string | number | null>,
+    state: row.state as WorkflowInstance['state'],
+    revision: Number(row.revision),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at)
   };
 }
