@@ -28,6 +28,9 @@ import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_JS } from './console.js';
 
 import { registerWhatsAppWebhook, type WhatsAppWebhookCredentials } from './whatsapp-webhook.js';
 
+import { twilioConfig } from '@maia/twilio';
+import { registerTwilioWebhook } from './twilio-webhook.js';
+
 export const SESSION_COOKIE_NAME = 'maia_session';
 
 declare module 'fastify' {
@@ -39,7 +42,8 @@ declare module 'fastify' {
 
 export interface BuildAppOptions {
   sqlite: SqliteDatabase;
-  whatsappMode?: 'simulator' | 'whatsapp';
+  whatsappMode?: 'simulator' | 'whatsapp' | 'twilio';
+  twilio?: ReturnType<typeof twilioConfig>;
   cookieSecure?: boolean;
   whatsappWebhook?: WhatsAppWebhookCredentials;
   sessionTtlSeconds?: number;
@@ -193,8 +197,12 @@ export async function buildApp(options: BuildAppOptions) {
   // Health probes
   app.get('/health/live', async () => ({ status: 'ok' }));
 
-  if (whatsappMode === 'simulator') {
-    app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(CONSOLE_HTML));
+  if (whatsappMode !== 'whatsapp') {
+    const consoleHtml = whatsappMode === 'twilio'
+      ? CONSOLE_HTML.replace('<body>', '<body data-twilio>').replaceAll('SIMULADOR LOCAL (sem envio real)', 'TWILIO SANDBOX')
+        .replace('Console F1 (Simulador)', 'Twilio Sandbox').replace('Simulador Inbound', 'WhatsApp de teste')
+      : CONSOLE_HTML;
+    app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(consoleHtml));
     app.get('/console.css', async (_request, reply) => reply.type('text/css; charset=utf-8').send(CONSOLE_CSS));
     app.get('/console.js', async (_request, reply) => reply.type('application/javascript; charset=utf-8').send(CONSOLE_JS));
   }
@@ -561,5 +569,9 @@ export async function buildApp(options: BuildAppOptions) {
     });
   }
 
+  if (whatsappMode === 'twilio') {
+    const config = options.twilio ?? twilioConfig(process.env);
+    await app.register(async (scope) => registerTwilioWebhook(scope, options.sqlite, config));
+  }
   return app;
 }

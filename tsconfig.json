@@ -8,6 +8,7 @@
     { "path": "packages/identity" },
     { "path": "packages/llm" },
     { "path": "packages/simulator" },
+    { "path": "packages/twilio" },
     { "path": "apps/api" },
     { "path": "apps/worker" }
   ]

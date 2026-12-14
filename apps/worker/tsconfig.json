@@ -10,6 +10,7 @@
     { "path": "../../packages/observability" },
     { "path": "../../packages/persistence" },
     { "path": "../../packages/llm" },
-    { "path": "../../packages/simulator" }
+    { "path": "../../packages/simulator" },
+    { "path": "../../packages/twilio" }
   ]
 }

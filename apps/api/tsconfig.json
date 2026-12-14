@@ -11,6 +11,7 @@
     { "path": "../../packages/observability" },
     { "path": "../../packages/persistence" },
     { "path": "../../packages/identity" },
-    { "path": "../../packages/simulator" }
+    { "path": "../../packages/simulator" },
+    { "path": "../../packages/twilio" }
   ]
 }

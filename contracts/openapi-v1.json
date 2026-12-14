@@ -3,7 +3,7 @@
   "info": {
     "title": "Maia Connect Internal API",
     "version": "0.1.0",
-    "description": "Implemented F1 HTTP endpoints, the simulator workflow prototype, and F2 WhatsApp webhook ingress."
+    "description": "Implemented F1 HTTP endpoints, the simulator workflow prototype, and F2 WhatsApp webhook ingress. Includes Twilio Sandbox webhooks."
   },
   "security": [
     {
@@ -70,13 +70,20 @@
                       "type": "string",
                       "enum": [
                         "simulator",
-                        "whatsapp"
+                        "whatsapp",
+                        "twilio"
                       ]
                     }
                   }
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
           },
           "503": {
             "description": "Database unavailable",
@@ -99,12 +106,6 @@
                 }
               }
             }
-          },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
-          "500": {
-            "$ref": "#/components/responses/Error500"
           }
         }
       }
@@ -1283,6 +1284,171 @@
           }
         }
       }
+    },
+    "/webhooks/twilio/whatsapp": {
+      "post": {
+        "summary": "Receive a signed Twilio WhatsApp Sandbox message",
+        "security": [],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Twilio-Signature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "AccountSid",
+                  "MessageSid",
+                  "From",
+                  "To"
+                ],
+                "properties": {
+                  "AccountSid": {
+                    "type": "string"
+                  },
+                  "MessageSid": {
+                    "type": "string"
+                  },
+                  "From": {
+                    "type": "string"
+                  },
+                  "To": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Inbox transaction committed",
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string",
+                  "const": "<Response/>"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/webhooks/twilio/whatsapp/status": {
+      "post": {
+        "summary": "Receive a signed Twilio WhatsApp delivery callback",
+        "security": [],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Twilio-Signature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outbox_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "AccountSid",
+                  "MessageSid",
+                  "MessageStatus",
+                  "From",
+                  "To"
+                ],
+                "properties": {
+                  "AccountSid": {
+                    "type": "string"
+                  },
+                  "MessageSid": {
+                    "type": "string"
+                  },
+                  "MessageStatus": {
+                    "type": "string"
+                  },
+                  "From": {
+                    "type": "string"
+                  },
+                  "To": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Callback received"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1693,6 +1859,50 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "delivery": {
+            "type": "object",
+            "required": [
+              "state",
+              "status",
+              "failed",
+              "errorCode"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "PENDING",
+                  "SENDING",
+                  "ACCEPTED",
+                  "UNKNOWN",
+                  "FAILED",
+                  "CANCELLED"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "queued",
+                  "sent",
+                  "delivered",
+                  "read",
+                  null
+                ]
+              },
+              "failed": {
+                "type": "boolean"
+              },
+              "errorCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
           }
         }
       },

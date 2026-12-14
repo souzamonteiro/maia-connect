@@ -30,3 +30,20 @@ The API exposes `GET/POST /webhooks/whatsapp` in `WHATSAPP_MODE=whatsapp`. Suppl
 Signed batches up to 1 MiB map to registered active routes. SQLite migration 0007 stores the receipt digest and unrouted count. The transaction also stores minimized text and status events in the inbox. Unsupported routed events are quarantined with minimized metadata. Unknown or inactive routes add to the receipt quarantine count without assigning a tenant. The API emits warning counts for new quarantines and responds only after commit. The digest preserves receipt identity without retaining the raw envelope.
 
 The simulator worker claims simulator items exclusively. WhatsApp inbox processing, delivery progression, customer-window enforcement, media, and outbound sending are pending. Keep this ingress in fixture or authorized staging use until those parts are complete.
+
+## Twilio WhatsApp Sandbox
+
+The Twilio Sandbox is an alternate development channel. It accepts inbound text and sends human replies within the customer service window. Use a separate SQLite database for Sandbox traffic. The simulator and Meta Cloud API remain available in their own modes.
+
+### Configure the Sandbox
+
+1. Activate the Sandbox in Twilio Console. On the designated test phone, scan the join QR code or send the join message shown in the Console.
+2. Build Maia Connect and provision an operator in an active test tenant. For a fresh isolated database, `node scripts/seed-dev.mjs` creates the `piloto` tenant and a local supervisor. Protect the printed password. Run the seed with the same `SQLITE_PATH` as the services.
+3. Set `WHATSAPP_MODE=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_SANDBOX_NUMBER` (E.164 with the leading plus), `TWILIO_AUTH_TOKEN` (primary account token), and `TWILIO_PUBLIC_ORIGIN` (the public HTTPS origin, with no trailing slash) in the service environment. Set `COOKIE_SECURE=true` for the HTTPS operator console. Keep the auth token in the service environment and use the same database for both processes.
+4. With those environment variables loaded, run `node scripts/register-twilio-sandbox.mjs piloto` once. Start the API and worker with `npm run start:api` and `npm run start:worker`.
+5. Use the existing HTTPS ingress, such as Maia Edge. Forward the webhook paths and their query strings verbatim. In Sandbox Configuration, set **When a message comes in** to `https://<public-host>/webhooks/twilio/whatsapp` with method **POST**. The worker sets the correlated status callback URL on each outbound request. It does not depend on the Console's default status callback.
+6. In the authorized staging test, send a text message from the joined phone, sign in to Maia Connect, claim the queued conversation, and reply. Check that the message displays the callback delivery state.
+
+The webhook validates Twilio's signature against the configured public URL and the complete form, verifies the account and destination, and persists its inbox row before returning empty TwiML. Inbound messages deduplicate by Message SID. Unsupported attachments are quarantined. Replies are sent by the worker via Twilio Messaging API version `2010-04-01`. Before POST, it verifies the inbound Message resource, checks the provider timestamp against the 24-hour window, and rechecks the route, lease, and conversation epoch. Signed callbacks are scoped to the correlated outbox row, account, sender, and recipient. Delivery progress is monotonic and failure evidence is tracked separately. Ambiguous sends stay UNKNOWN until a correlated callback resolves them. Explicit rejections and failed lookups are shown to the operator.
+
+The Sandbox scope is human-operated text. Approved template sending, attachment processing, bot automation, and certification against a live provider are separate work.

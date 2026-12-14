@@ -1,6 +1,7 @@
 import { OllamaGateway } from '@maia/llm';
 import { createLogger } from '@maia/observability';
 import { runMigrations, SqliteDatabase } from '@maia/persistence';
+import { TwilioSandboxTransport, twilioConfig } from '@maia/twilio';
 import { PollingWorker } from './worker.js';
 
 const logger = createLogger('maia-worker');
@@ -25,7 +26,11 @@ const llm =
       })
     : undefined;
 
-const worker = new PollingWorker(sqlite, { ...(llm ? { llm } : {}) });
+const config = process.env.WHATSAPP_MODE === 'twilio' ? twilioConfig(process.env) : undefined;
+const worker = new PollingWorker(sqlite, {
+  ...(llm && !config ? { llm } : {}),
+  ...(config ? { transports: [new TwilioSandboxTransport(sqlite, config)] } : {})
+});
 logger.info(
   {
     workerId: worker.workerId,

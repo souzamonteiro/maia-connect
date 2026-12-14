@@ -17,6 +17,7 @@ import {
   type OutboxState,
   type Provider,
   type Tenant,
+  type TransportProvider,
   type WorkflowDefinition,
   type WorkflowFieldDefinition,
   type WorkflowInstance
@@ -173,6 +174,7 @@ export class ChannelRepository {
     externalAccount: string;
     externalNumber: string;
     secretRef?: string | null;
+    transport?: 'twilio';
   }): Channel {
     const id = randomUUID();
     const createdAt = new Date().toISOString();
@@ -180,8 +182,8 @@ export class ChannelRepository {
       this.sqlite.db
         .prepare(
           `INSERT INTO channels (
-            id, tenant_id, provider, external_account, external_number, secret_ref, active, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`
+            id, tenant_id, provider, external_account, external_number, secret_ref, active, created_at, transport
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`
         )
         .run(
           id,
@@ -190,7 +192,8 @@ export class ChannelRepository {
           params.externalAccount,
           params.externalNumber,
           params.secretRef ?? null,
-          createdAt
+          createdAt,
+          params.transport ?? null
         );
     } catch (err) {
       if (err instanceof Error && err.message.includes('UNIQUE constraint failed')) {
@@ -225,13 +228,13 @@ export class ChannelRepository {
     return row ? mapChannel(row) : null;
   }
 
-  findActiveWhatsAppRoute(account: string, number: string, db: DatabaseSync): Channel | null {
+  findActiveWhatsAppRoute(account: string, number: string, db: DatabaseSync, transport?: 'twilio'): Channel | null {
     const row = db.prepare(
       `SELECT channels.* FROM channels
        JOIN tenants ON tenants.id = channels.tenant_id
        WHERE channels.provider = 'whatsapp' AND channels.external_account = ?
-         AND channels.external_number = ? AND channels.active = 1 AND tenants.status = 'active'`
-    ).get(account, number) as Record<string, unknown> | undefined;
+         AND channels.external_number = ? AND channels.transport IS ? AND channels.active = 1 AND tenants.status = 'active'`
+    ).get(account, number, transport ?? null) as Record<string, unknown> | undefined;
     return row ? mapChannel(row) : null;
   }
 
@@ -412,9 +415,11 @@ export class ConversationRepository {
     this.getById(tenantId, conversationId);
     const rows = this.sqlite.db
       .prepare(
-        `SELECT * FROM messages
-         WHERE tenant_id = ? AND conversation_id = ? AND seq > ?
-         ORDER BY seq ASC LIMIT ?`
+        `SELECT m.*, o.state AS send_state, o.delivery_status, o.delivery_failed, o.error_code AS send_error_code
+         FROM messages AS m LEFT JOIN outbox AS o ON o.tenant_id = m.tenant_id AND o.message_id = m.id
+           AND o.provider = 'twilio'
+         WHERE m.tenant_id = ? AND m.conversation_id = ? AND m.seq > ?
+         ORDER BY m.seq ASC LIMIT ?`
       )
       .all(tenantId, conversationId, afterSeq, Math.min(Math.max(limit, 1), 200)) as Array<
       Record<string, unknown>
@@ -540,8 +545,8 @@ export class ConversationRepository {
       }
 
       const channelRow = db
-        .prepare(`SELECT provider FROM channels WHERE tenant_id = ? AND id = ?`)
-        .get(params.tenantId, conv.channelId) as { provider: Provider } | undefined;
+        .prepare(`SELECT COALESCE(transport, provider) AS provider FROM channels WHERE tenant_id = ? AND id = ?`)
+        .get(params.tenantId, conv.channelId) as { provider: TransportProvider } | undefined;
       if (!channelRow) {
         throw new NotFoundError('Channel not found', 'CHANNEL_NOT_FOUND');
       }
@@ -629,8 +634,8 @@ export class ConversationRepository {
       }
 
       const channelRow = db
-        .prepare(`SELECT provider FROM channels WHERE tenant_id = ? AND id = ?`)
-        .get(params.tenantId, conv.channelId) as { provider: Provider } | undefined;
+        .prepare(`SELECT COALESCE(transport, provider) AS provider FROM channels WHERE tenant_id = ? AND id = ?`)
+        .get(params.tenantId, conv.channelId) as { provider: TransportProvider } | undefined;
       if (!channelRow) {
         return { accepted: false };
       }
@@ -698,8 +703,8 @@ export class ConversationRepository {
 
       if (params.optionalReplyBody && params.optionalReplyBody.trim().length > 0) {
         const channelRow = db
-          .prepare(`SELECT provider FROM channels WHERE tenant_id = ? AND id = ?`)
-          .get(params.tenantId, conv.channelId) as { provider: Provider } | undefined;
+          .prepare(`SELECT COALESCE(transport, provider) AS provider FROM channels WHERE tenant_id = ? AND id = ?`)
+          .get(params.tenantId, conv.channelId) as { provider: TransportProvider } | undefined;
         if (channelRow) {
           nextSeq += 1;
           const messageId = randomUUID();
@@ -785,7 +790,7 @@ export class InboxOutboxRepository {
   /** Inserts an inbox event idempotently. Returns duplicated=true if (provider, account, eventKey) already exists. */
   enqueueInbox(params: {
     tenantId: string;
-    provider: Provider;
+    provider: TransportProvider;
     account: string;
     eventKey: string;
     payload: unknown;
@@ -832,7 +837,7 @@ export class InboxOutboxRepository {
     ).run(digest, unrouted, new Date().toISOString()).changes > 0;
   }
 
-  claimNextInbox(leaseOwner: string, provider: Provider, leaseSeconds = 30): InboxItem | null {
+  claimNextInbox(leaseOwner: string, provider: TransportProvider, leaseSeconds = 30): InboxItem | null {
     return this.sqlite.withImmediateTransaction((db) => {
       const now = new Date();
       const nowIso = now.toISOString();
@@ -883,7 +888,7 @@ export class InboxOutboxRepository {
       .run(quarantine ? 'QUARANTINED' : 'FAILED', errorCode, inboxId);
   }
 
-  claimNextOutbox(leaseOwner: string, leaseSeconds = 30): OutboxItem | null {
+  claimNextOutbox(leaseOwner: string, leaseSeconds = 30, providers: TransportProvider[] = ['simulator']): OutboxItem | null {
     return this.sqlite.withImmediateTransaction((db) => {
       const now = new Date();
       const nowIso = now.toISOString();
@@ -898,11 +903,12 @@ export class InboxOutboxRepository {
       const row = db
         .prepare(
           `SELECT * FROM outbox
-           WHERE (state = 'PENDING' AND next_attempt_at <= ?)
-              OR (provider = 'simulator' AND state = 'SENDING' AND lease_until <= ?)
+           WHERE provider IN (${providers.map(() => '?').join(', ')})
+             AND ((state = 'PENDING' AND next_attempt_at <= ?)
+               OR (provider = 'simulator' AND state = 'SENDING' AND lease_until <= ?))
            ORDER BY created_at ASC LIMIT 1`
         )
-        .get(nowIso, nowIso) as Record<string, unknown> | undefined;
+        .get(...providers, nowIso, nowIso) as Record<string, unknown> | undefined;
 
       if (!row) return null;
 
@@ -1000,6 +1006,12 @@ function mapMessage(row: Record<string, unknown>): Message {
     body: String(row.body),
     providerMessageId: row.provider_message_id === null ? null : String(row.provider_message_id),
     clientRequestId: row.client_request_id === null ? null : String(row.client_request_id),
+    ...(row.send_state ? { delivery: {
+      state: row.send_state as OutboxState,
+      status: row.delivery_status === null ? null : String(row.delivery_status),
+      failed: Boolean(row.delivery_failed),
+      errorCode: row.send_error_code === null ? null : String(row.send_error_code)
+    } } : {}),
     createdAt: String(row.created_at)
   };
 }

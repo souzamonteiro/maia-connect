@@ -8,6 +8,8 @@ export type OutboxState = 'PENDING' | 'SENDING' | 'ACCEPTED' | 'UNKNOWN' | 'FAIL
 
 export type Provider = 'whatsapp' | 'simulator';
 
+export type TransportProvider = Provider | 'twilio';
+
 export type IdentityType = 'phone_e164' | 'bsuid' | 'username' | 'simulator_id';
 
 export type MessageDirection = 'inbound' | 'outbound';
@@ -116,6 +118,7 @@ export interface Message {
   body: string;
   providerMessageId: string | null;
   clientRequestId: string | null;
+  delivery?: { state: OutboxState; status: string | null; failed: boolean; errorCode: string | null };
   createdAt: string;
 }
 
@@ -125,7 +128,8 @@ export interface OutboundDispatchRequest {
   conversationId: string;
   messageId: string;
   expectedEpoch: number;
-  provider: Provider;
+  provider: TransportProvider;
+  leaseOwner?: string;
   payloadJson: string;
 }
 
@@ -136,7 +140,7 @@ export interface OutboundDispatchResult {
 }
 
 export interface ChannelOutboundTransport {
-  readonly provider: Provider;
+  readonly provider: TransportProvider;
   dispatch(request: OutboundDispatchRequest): Promise<OutboundDispatchResult> | OutboundDispatchResult;
 }
 

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { ChannelOutboundTransport, Provider } from '@maia/domain';
+import type { ChannelOutboundTransport, TransportProvider } from '@maia/domain';
 import type { LlmDecision, LlmGenerateInput } from '@maia/llm';
 import {
   ConversationRepository,
   InboxOutboxRepository,
   WorkflowRepository,
+  TwilioRepository,
   type SqliteDatabase
 } from '@maia/persistence';
 import { LocalSimulatorService } from '@maia/simulator';
@@ -18,7 +19,7 @@ export class PollingWorker {
   private readonly conversations: ConversationRepository;
   private readonly workflows: WorkflowRepository;
   private readonly simulator: LocalSimulatorService;
-  private readonly transports: Map<Provider, ChannelOutboundTransport>;
+  private readonly transports: Map<TransportProvider, ChannelOutboundTransport>;
   private readonly llm: LlmAdapter | undefined;
   readonly workerId: string;
 
@@ -33,7 +34,7 @@ export class PollingWorker {
       | string
   ) {
     this.simulator = new LocalSimulatorService(sqlite);
-    this.transports = new Map<Provider, ChannelOutboundTransport>();
+    this.transports = new Map<TransportProvider, ChannelOutboundTransport>();
 
     if (typeof options === 'string') {
       this.workerId = options;
@@ -75,7 +76,7 @@ export class PollingWorker {
 
     const outboxItem = this.inboxOutbox.claimNextOutbox(this.workerId);
     if (outboxItem) {
-      const transport = this.transports.get(outboxItem.provider as Provider);
+      const transport = this.transports.get(outboxItem.provider as TransportProvider);
       if (transport) {
         void transport.dispatch({
           outboxId: outboxItem.id,
@@ -83,7 +84,7 @@ export class PollingWorker {
           conversationId: outboxItem.conversationId,
           messageId: outboxItem.messageId,
           expectedEpoch: outboxItem.expectedEpoch,
-          provider: outboxItem.provider as Provider,
+          provider: outboxItem.provider as TransportProvider,
           payloadJson: outboxItem.payloadJson
         });
         outboxDispatched = true;
@@ -102,6 +103,11 @@ export class PollingWorker {
     let inboxProcessed = false;
     let botEvaluated = false;
     let outboxDispatched = false;
+
+    if (this.transports.has('twilio')) {
+      const twilio = this.inboxOutbox.claimNextInbox(this.workerId, 'twilio', 30);
+      if (twilio) inboxProcessed = new TwilioRepository(this.sqlite).process(twilio, this.workerId);
+    }
 
     const inboxItem = this.inboxOutbox.claimNextInbox(this.workerId, 'simulator');
     if (inboxItem) {
@@ -207,17 +213,18 @@ export class PollingWorker {
       }
     }
 
-    const outboxItem = this.inboxOutbox.claimNextOutbox(this.workerId);
+    const outboxItem = this.inboxOutbox.claimNextOutbox(this.workerId, 30, [...this.transports.keys()]);
     if (outboxItem) {
-      const transport = this.transports.get(outboxItem.provider as Provider);
+      const transport = this.transports.get(outboxItem.provider as TransportProvider);
       if (transport) {
         await transport.dispatch({
           outboxId: outboxItem.id,
+          leaseOwner: this.workerId,
           tenantId: outboxItem.tenantId,
           conversationId: outboxItem.conversationId,
           messageId: outboxItem.messageId,
           expectedEpoch: outboxItem.expectedEpoch,
-          provider: outboxItem.provider as Provider,
+          provider: outboxItem.provider as TransportProvider,
           payloadJson: outboxItem.payloadJson
         });
         outboxDispatched = true;

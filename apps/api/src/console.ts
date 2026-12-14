@@ -82,7 +82,7 @@ export const CONSOLE_HTML = `<!doctype html>
           <pre id="workflow-box" class="muted" style="white-space:pre-wrap;margin:0">Selecione uma conversa</pre>
         </div>
 
-        <div class="card">
+        <div id="sim-outbox" class="card">
           <h2>Outbox (Simulador)</h2>
           <ul id="outbox-list" class="list compact"></ul>
         </div>
@@ -128,7 +128,13 @@ button.danger { background: #dc2626; color: #fff; }
 @media (max-width: 860px) { .workspace { grid-template-columns: 1fr; } }
 `;
 
-export const CONSOLE_JS = `let currentUser = null;
+export const CONSOLE_JS = `const isSimulator = !document.body.hasAttribute('data-twilio');
+if (!isSimulator) {
+  document.getElementById('sim-form').classList.add('hidden');
+  document.getElementById('sim-outbox').classList.add('hidden');
+  document.querySelector('[data-action=resume]').classList.add('hidden');
+}
+let currentUser = null;
 let selectedConv = null;
 
 async function api(path, opts = {}) {
@@ -164,7 +170,7 @@ async function refreshAll() {
   if (!currentUser) return;
   const [convs, outbox] = await Promise.all([
     api('/v1/conversations'),
-    api('/v1/simulator/outbox')
+    isSimulator ? api('/v1/simulator/outbox') : Promise.resolve({ items: [] })
   ]);
   const convList = document.getElementById('conv-list');
   convList.innerHTML = '';
@@ -204,7 +210,7 @@ async function selectConversation(c) {
   for (const btn of actionsEl.querySelectorAll('button[data-action]')) {
     btn.disabled = !allowed[btn.dataset.action];
   }
-  document.getElementById('sim-reply-form').classList.toggle('hidden', c.state === 'CLOSED');
+  document.getElementById('sim-reply-form').classList.toggle('hidden', !isSimulator || c.state === 'CLOSED');
   document.getElementById('msg-form').classList.toggle('hidden', c.state !== 'HUMAN');
   await loadMessages(c);
 }
@@ -219,7 +225,11 @@ async function loadMessages(c) {
   for (const m of data.items) {
     const div = document.createElement('div');
     div.className = 'msg ' + m.direction;
-    div.textContent = '#' + m.seq + ' [' + m.actor + ']: ' + m.body;
+    const delivery = m.delivery
+      ? ' · ' + (m.delivery.status || m.delivery.state) + (m.delivery.failed ? ' · falha de entrega' : '')
+        + (m.delivery.errorCode ? ' · ' + m.delivery.errorCode : '')
+      : '';
+    div.textContent = '#' + m.seq + ' [' + m.actor + ']: ' + m.body + delivery;
     box.appendChild(div);
   }
   const wfBox = document.getElementById('workflow-box');

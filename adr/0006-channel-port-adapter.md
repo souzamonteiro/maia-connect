@@ -11,3 +11,7 @@ Development and functional testing take place entirely in simulated mode (`WHATS
 
 ## Consequences
 - Future Meta Cloud API integration (F2) implements `ChannelOutboundTransport` and a signed webhook endpoint writing to the same `inbox`, without rewriting `apps/worker`, `packages/llm`, or `workflow_instances`.
+
+## Twilio Sandbox
+
+The Twilio Sandbox is an optional development transport for WhatsApp. Channels retain the WhatsApp provider and specify the Twilio transport. Each transport owns its signature and request format. The Twilio adapter uses the official Twilio Node.js SDK 6.4.0 (MIT) for webhook signature validation and Node.js fetch for bounded Messaging API requests. Migration 0008 adds channel transport selection and outbox delivery metadata. The SQLite inbox and outbox remain authoritative, and staging validation with a joined test phone is required before claiming provider interoperability.

@@ -1,6 +1,6 @@
 # Maia Connect — Project TODO & Phase Tracker
 
-> Local verification through F2 webhook ingress: `7` test files, `18/18` passing. The npm dependency audit reported zero vulnerabilities.
+> Local verification through F2 webhook ingress and Twilio Sandbox fixtures: `8` test files, `23/23` passing. The npm dependency audit reported zero vulnerabilities.
 > Current mode: **Self-contained SQLite (`node:sqlite`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`)**.
 
 ---
@@ -19,7 +19,7 @@
 - [x] Monorepo workspace (`npm workspaces`, TypeScript `strict: true`, `package-lock.json`, CI workflow `.github/workflows/ci.yml`)
 - [x] `@maia/domain`: conversation state machine (`BOT`, `QUEUED`, `HUMAN`, `CLOSED`), `expected_epoch` fencing, RBAC deny-by-default, `ChannelOutboundTransport` port
 - [x] `@maia/contracts`: `application/problem+json`, simulator inbound validation (`ajv`), initial `contracts/openapi-v1.json`
-- [x] `@maia/persistence`: forward-only SQLite migrations (`0001`–`0007`), `WAL` + `BEGIN IMMEDIATE`, composite FKs `(tenant_id, id)`, append-only `audit_logs` triggers, scoped repositories
+- [x] `@maia/persistence`: forward-only SQLite migrations (`0001`–`0008`), `WAL` + `BEGIN IMMEDIATE`, composite FKs `(tenant_id, id)`, append-only `audit_logs` triggers, scoped repositories
 - [x] `@maia/identity`: `node:crypto` `scrypt` hashing, SHA-256 revocable sessions, `HttpOnly` cookies, tenant derived strictly from session
 - [x] `@maia/observability`: `pino` logger with secret/PII redaction, `/health/live`, `/health/ready`
 - [x] `@maia/simulator`: deterministic inbound deduplication (`provider, account, event_key`), contact identity scoping (never merge by name), epoch-fenced outbox dispatch, `UNKNOWN` timeout simulation
@@ -36,7 +36,9 @@
 ## F2 — Official WhatsApp Channel (Meta Cloud API)
 - [ ] Validate official Meta Cloud API Graph version, permissions, templates, and Coexistence docs (`docs/14-REFERENCES.md`)
 - [x] Implement `GET/POST /webhooks/whatsapp` with raw-body HMAC SHA-256, SQLite batch persistence, and fixture tests (T01/T02 ingress)
-- [ ] Implement WhatsApp inbox processing and `MetaWhatsAppAdapter` implementing `ChannelOutboundTransport`
+- [x] Add optional Twilio Sandbox signed text ingress, manual replies, and delivery callbacks with fixture tests
+- [ ] Validate the Twilio Sandbox end to end with an authorized test phone
+- [ ] Implement Meta WhatsApp inbox processing and `MetaWhatsAppAdapter` implementing `ChannelOutboundTransport`
 - [x] Quarantine unsupported and unrouted webhook events and emit structured warning counts
 - [ ] 24h UTC customer service window tracking & template-only enforcement outside window (T08)
 - [ ] Media pipeline: server-side download, real MIME/size validation, quarantine, ClamAV fail-closed scan, short-lived authorized URLs (T10)

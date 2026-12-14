@@ -13,3 +13,10 @@ Reference links, not an up-to-date audit. Agents must verify current documentati
 - [Meta Webhooks setup and payload validation](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/) documents verification query parameters and the SHA-256 app-secret signature.
 - [WhatsApp incoming webhook payload](https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/webhooks/whatsapp-incoming-webhook-payload) defines the WABA entry ID and business phone number ID used to resolve routes.
 - [Graph API overview](https://developers.facebook.com/docs/graph-api/) lists v27.0. The inbound webhook does not make versioned Graph API requests. The outbound version and permissions must be confirmed for the staging app before enabling sends.
+
+## Twilio Sandbox references verified on 2026-12-14
+
+- [Sandbox setup and the customer service window](https://www.twilio.com/docs/whatsapp/sandbox)
+- [Signed form callbacks and URL validation](https://www.twilio.com/docs/usage/security)
+- [Inbound messaging webhook fields](https://www.twilio.com/docs/messaging/guides/webhook-request)
+- [Messages resource and status callback fields](https://www.twilio.com/docs/messaging/api/message-resource)
