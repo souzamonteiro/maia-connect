@@ -123,9 +123,13 @@
           <div id="template-row" class="filter-row hidden">
             <input id="template-name-input" name="template_name" data-i18n-placeholder="templatePlaceholder" placeholder="Template aprovado (ex: retomada_atendimento)" />
           </div>
+          <div id="copilot-banner" class="note-warning hidden" style="color:#3730a3;background:#eef2ff;padding:5px 8px;border-radius:6px" data-i18n="copilotDisclaimer"></div>
           <div class="composer-row">
             <textarea id="reply-input" name="body" rows="2" data-i18n-placeholder="replyPlaceholder" placeholder="Digite sua resposta para o cliente..." required></textarea>
-            <button id="reply-submit-btn" class="btn" type="submit" data-i18n="sendReply">Enviar ao Cliente</button>
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <button id="copilot-btn" class="btn btn-secondary btn-sm" type="button" data-i18n="copilotSuggest">✨ Sugerir com IA + RAG</button>
+              <button id="reply-submit-btn" class="btn" type="submit" data-i18n="sendReply">Enviar ao Cliente</button>
+            </div>
           </div>
           <p id="reply-disabled-hint" class="composer-hint hidden" data-i18n="replyDisabledHint"></p>
         </form>
@@ -168,6 +172,11 @@
           <p class="muted" style="font-size:12px;margin:0 0 10px" data-i18n="recordSubtitle"></p>
           <form id="workflow-edit-form" class="form-stack"></form>
           <p id="workflow-save-msg" class="success-text"></p>
+        </div>
+
+        <div id="evidence-card" class="panel-section hidden">
+          <h3 data-i18n="evidenceTitle">Fontes &amp; Citações (Maia RAG)</h3>
+          <div id="evidence-list"></div>
         </div>
 
         <div id="notes-card" class="panel-section hidden">
@@ -244,7 +253,77 @@
       </div>
 
       <div class="admin-card full">
-        <h2 data-i18n="adminWorkflowTitle">Agente IA & Workflow Genérico</h2>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+          <h2 style="margin:0" data-i18n="adminRagTitle">Base de Conhecimento (Maia RAG)</h2>
+          <span id="rag-health-badge" class="tag">...</span>
+        </div>
+        <p class="muted" style="font-size:13px;margin:0 0 14px" data-i18n="adminRagSubtitle"></p>
+
+        <div class="admin-grid">
+          <div>
+            <form id="admin-rag-config-form" class="form-stack">
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600">
+                <input id="rag-enabled-input" type="checkbox" />
+                <span data-i18n="adminRagEnabled">Ativar consulta automática ao Maia RAG para este tenant</span>
+              </label>
+              <label class="field">
+                <span data-i18n="adminRagCollection">Coleção autorizada do tenant</span>
+                <select id="rag-collection-select"></select>
+              </label>
+              <div class="filter-row">
+                <label class="field" style="flex:1">
+                  <span data-i18n="adminRagTopK">Top K trechos</span>
+                  <input id="rag-topk-input" type="number" min="1" max="20" value="5" />
+                </label>
+                <label class="field" style="flex:1">
+                  <span data-i18n="adminRagMinScore">Score mínimo (0–1)</span>
+                  <input id="rag-minscore-input" type="number" min="0" max="1" step="0.05" value="0.25" />
+                </label>
+              </div>
+              <button class="btn btn-sm" type="submit" data-i18n="adminRagSave">Salvar Configuração RAG</button>
+              <p id="admin-rag-msg" class="success-text"></p>
+            </form>
+
+            <hr style="border:0;border-top:1px solid var(--border);margin:14px 0" />
+
+            <form id="admin-rag-newcol-form" class="form-stack">
+              <strong data-i18n="adminRagCreateCol">Criar Nova Coleção Dedicada</strong>
+              <label class="field">
+                <span data-i18n="adminRagColName">Nome da nova coleção</span>
+                <input id="rag-newcol-name" placeholder="piloto-etiquetas" required />
+              </label>
+              <button class="btn btn-secondary btn-sm" type="submit" data-i18n="adminRagCreateBtn">Criar e Vincular Coleção</button>
+            </form>
+
+            <div style="margin-top:14px">
+              <strong style="font-size:12px" data-i18n="adminRagCliHint">Para PDFs/DOCX/pastas via CLI no servidor:</strong>
+              <pre id="rag-cli-hint" style="background:#0f172a;color:#e2e8f0;padding:8px 10px;border-radius:8px;font-size:11px;overflow-x:auto;margin:6px 0 0">node /home/roberto/projects/maia-rag/src/cli/index.js add ./catalogo.pdf --collection piloto-etiquetas</pre>
+            </div>
+          </div>
+
+          <div>
+            <strong style="display:block;margin-bottom:8px" data-i18n="adminRagDocsTitle">Documentos Indexados nesta Coleção</strong>
+            <div id="rag-docs-list" style="margin-bottom:14px;font-size:12px"></div>
+
+            <form id="admin-rag-upload-form" class="form-stack">
+              <strong data-i18n="adminRagUploadTitle">Adicionar Documento de Texto / Markdown</strong>
+              <label class="field">
+                <span data-i18n="adminRagFilename">Nome do arquivo</span>
+                <input id="rag-doc-filename" placeholder="materiais-etiquetas.md" required />
+              </label>
+              <label class="field">
+                <span data-i18n="adminRagContent">Conteúdo do documento</span>
+                <textarea id="rag-doc-content" rows="5" required placeholder="Cole especificações técnicas, políticas ou catálogo em texto/Markdown..."></textarea>
+              </label>
+              <button class="btn btn-sm" type="submit" data-i18n="adminRagUploadBtn">Indexar no Maia RAG</button>
+              <p id="admin-rag-upload-msg" class="success-text"></p>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-card full">
+        <h2 data-i18n="adminWorkflowTitle">Agente IA &amp; Workflow Genérico</h2>
         <p class="muted" style="font-size:13px;margin:0 0 12px" data-i18n="adminWorkflowSubtitle"></p>
         <form id="admin-workflow-form" class="form-stack">
           <label class="field">

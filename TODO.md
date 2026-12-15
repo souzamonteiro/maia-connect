@@ -1,7 +1,7 @@
 # Maia Connect — Project TODO & Phase Tracker
 
-> Local verification through F2 Meta Cloud API adapter/emulator and F3 Support Desk/WebSocket: `11` test files, `36/36` passing. The npm dependency audit reported zero vulnerabilities.
-> Current modes: **Self-contained SQLite (`node:sqlite`) + Meta Cloud API–compatible Simulator (`WHATSAPP_MODE=whatsapp_simulator`, default port `3210`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`)**.
+> Local verification through F2 Meta Cloud API adapter/emulator, F3 Support Desk/WebSocket, and F4 Maia RAG/Copilot: `12` test files, `40/40` passing. The npm dependency audit reported zero vulnerabilities.
+> Current modes: **Self-contained SQLite (`node:sqlite`) + Meta Cloud API–compatible Simulator (`WHATSAPP_MODE=whatsapp_simulator`, default port `3210`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`) + Maia RAG (`127.0.0.1:4310`)**.
 
 ---
 
@@ -63,10 +63,10 @@
 - [x] `@maia/llm`: configurable `OllamaGateway` (`OLLAMA_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_TIMEOUT_MS`), dynamic GBNF/Ajv2020 schema validation (`contracts/ai-response.schema.json`), circuit breaker
 - [x] Configurable per-tenant `workflow_definitions` & `workflow_instances` with multi-turn field memory and customizable `completion_message`
 - [x] Epoch-fenced bot replies and system handoff (`T04`, `T12`)
-- [ ] Integrate **Maia RAG** (`packages/rag`) with per-tenant ACL filtering, document versioning, and citation `evidence_ids`
+- [x] Integrate **Maia RAG** (`packages/rag`) with per-tenant fail-closed collection ACL filtering, traceable citation `evidence_ids` (`message_evidence`), and Admin UI / CLI ingestion (`migration 0011`)
 - [ ] Localize customer-facing workflows and evaluate Maia Chat as an inference adapter
-- [ ] Human copilot draft suggestions (never auto-sent without operator click)
-- [ ] Read-only tool allowlist & authorization framework + adversarial prompt-injection test suite (T17)
+- [x] Human copilot draft suggestions (`POST /v1/conversations/:id/suggest` using AI + Maia RAG — never auto-sent without operator review/click)
+- [ ] Read-only tool allowlist & authorization framework + adversarial prompt-injection test suite (T17 — prompt-injection tool blocking & citation grounding verified; read-only ERP tools pending)
 - [ ] Anonymized real-case evaluation dataset (label manufacturing pilot)
 
 ---

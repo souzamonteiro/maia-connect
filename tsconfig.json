@@ -7,6 +7,7 @@
     { "path": "packages/persistence" },
     { "path": "packages/identity" },
     { "path": "packages/llm" },
+    { "path": "packages/rag" },
     { "path": "packages/simulator" },
     { "path": "packages/twilio" },
     { "path": "packages/whatsapp" },

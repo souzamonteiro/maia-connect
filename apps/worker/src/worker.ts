@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { ChannelOutboundTransport, TransportProvider } from '@maia/domain';
+import type { ChannelOutboundTransport, RagEvidenceItem, TransportProvider } from '@maia/domain';
 import type { LlmDecision, LlmGenerateInput } from '@maia/llm';
 import {
   ConversationRepository,
   InboxOutboxRepository,
+  RagRepository,
   TwilioRepository,
   WhatsAppRepository,
   WorkflowRepository,
@@ -15,15 +16,26 @@ export interface LlmAdapter {
   generateReply(input: LlmGenerateInput): Promise<LlmDecision>;
 }
 
+export interface RagRetriever {
+  search(params: {
+    query: string;
+    collectionId: string | null | undefined;
+    topK?: number;
+    minScore?: number;
+  }): Promise<RagEvidenceItem[]>;
+}
+
 export class PollingWorker {
   private readonly inboxOutbox: InboxOutboxRepository;
   private readonly conversations: ConversationRepository;
   private readonly workflows: WorkflowRepository;
+  private readonly ragRepo: RagRepository;
   private readonly whatsappRepo: WhatsAppRepository;
   private readonly twilioRepo: TwilioRepository;
   private readonly simulator: LocalSimulatorService;
   private readonly transports: Map<TransportProvider, ChannelOutboundTransport>;
   private readonly llm: LlmAdapter | undefined;
+  private readonly rag: RagRetriever | undefined;
   readonly workerId: string;
 
   constructor(
@@ -32,6 +44,7 @@ export class PollingWorker {
       | {
           workerId?: string;
           llm?: LlmAdapter;
+          rag?: RagRetriever;
           transports?: ChannelOutboundTransport[];
         }
       | string
@@ -42,9 +55,11 @@ export class PollingWorker {
     if (typeof options === 'string') {
       this.workerId = options;
       this.llm = undefined;
+      this.rag = undefined;
     } else {
       this.workerId = options?.workerId ?? `worker-${randomUUID().slice(0, 8)}`;
       this.llm = options?.llm;
+      this.rag = options?.rag;
       for (const t of options?.transports ?? []) {
         this.transports.set(t.provider, t);
       }
@@ -56,6 +71,7 @@ export class PollingWorker {
     this.inboxOutbox = new InboxOutboxRepository(sqlite);
     this.conversations = new ConversationRepository(sqlite);
     this.workflows = new WorkflowRepository(sqlite);
+    this.ragRepo = new RagRepository(sqlite);
     this.whatsappRepo = new WhatsAppRepository(sqlite);
     this.twilioRepo = new TwilioRepository(sqlite);
   }
@@ -73,6 +89,26 @@ export class PollingWorker {
       ? this.workflows.getOrCreateInstance(conv.tenantId, conv.id, wfDef)
       : null;
 
+    let ragEvidence: RagEvidenceItem[] = [];
+    if (this.rag) {
+      const ragConfig = this.ragRepo.getConfig(conv.tenantId);
+      if (ragConfig.enabled && ragConfig.collectionId) {
+        const lastCustomerMsgs = messages
+          .filter((m) => m.actor === 'customer')
+          .slice(-2)
+          .map((m) => m.body)
+          .join('\n');
+        if (lastCustomerMsgs.trim()) {
+          ragEvidence = await this.rag.search({
+            query: lastCustomerMsgs,
+            collectionId: ragConfig.collectionId,
+            topK: ragConfig.topK,
+            minScore: ragConfig.minScore
+          });
+        }
+      }
+    }
+
     const decision = await this.llm.generateReply({
       conversationId: conv.id,
       history: messages
@@ -82,7 +118,8 @@ export class PollingWorker {
           body: m.body
         })),
       workflowDefinition: wfDef,
-      collectedFields: wfInst?.fields ?? null
+      collectedFields: wfInst?.fields ?? null,
+      ragEvidence
     });
 
     if (decision.kind === 'reply') {
@@ -123,12 +160,25 @@ export class PollingWorker {
           optionalReplyBody: completionBody
         });
       } else {
-        this.conversations.enqueueBotReply({
+        const enqueued = this.conversations.enqueueBotReply({
           tenantId: conv.tenantId,
           conversationId: conv.id,
           expectedEpoch: snapshotEpoch,
           body: decision.response.answer
         });
+        if (enqueued.accepted && enqueued.messageId && ragEvidence.length > 0) {
+          const citedIds = new Set(decision.response.evidence_ids);
+          const toStore =
+            citedIds.size > 0
+              ? ragEvidence.filter((e) => citedIds.has(e.evidenceId))
+              : ragEvidence.slice(0, 3);
+          this.ragRepo.recordMessageEvidence({
+            tenantId: conv.tenantId,
+            conversationId: conv.id,
+            messageId: enqueued.messageId,
+            items: toStore
+          });
+        }
       }
     } else {
       if (wfDef && wfInst && decision.response?.fields) {

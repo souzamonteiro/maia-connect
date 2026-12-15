@@ -42,6 +42,8 @@ import {
   type MetaCloudApiEmulator,
   type MetaWhatsAppConfig
 } from '@maia/whatsapp';
+import type { MaiaRagClient } from '@maia/rag';
+import { registerRagRoutes, type CopilotLlm } from './rag-routes.js';
 import { RealtimeHub } from './realtime.js';
 import { registerSupportDeskRoutes } from './support-desk-routes.js';
 import { registerTwilioWebhook } from './twilio-webhook.js';
@@ -66,6 +68,8 @@ export interface BuildAppOptions {
   whatsappWebhook?: WhatsAppWebhookCredentials;
   metaWhatsApp?: MetaWhatsAppConfig;
   metaEmulator?: MetaCloudApiEmulator;
+  ragClient?: MaiaRagClient;
+  copilotLlm?: CopilotLlm;
   trustProxy?: boolean | string;
   sessionTtlSeconds?: number;
 }
@@ -628,6 +632,15 @@ export async function buildApp(options: BuildAppOptions) {
       requireAuth,
       requireIdempotencyKey,
       executeIdempotent
+    });
+  });
+
+  await app.register(async (scope) => {
+    registerRagRoutes(scope, {
+      sqlite: options.sqlite,
+      ...(options.ragClient ? { ragClient: options.ragClient } : {}),
+      ...(options.copilotLlm ? { copilotLlm: options.copilotLlm } : {}),
+      requireAuth
     });
   });
 

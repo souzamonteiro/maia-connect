@@ -1,4 +1,4 @@
-import type { WorkflowDefinition } from '@maia/domain';
+import type { RagEvidenceItem, WorkflowDefinition } from '@maia/domain';
 
 export interface QuoteFields {
   quantity: number | null;
@@ -34,6 +34,7 @@ export interface LlmGenerateInput {
   history: LlmMessageTurn[];
   workflowDefinition?: WorkflowDefinition | null;
   collectedFields?: Record<string, string | number | null> | null;
+  ragEvidence?: RagEvidenceItem[] | null;
 }
 
 export type LlmDecision =

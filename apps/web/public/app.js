@@ -20,7 +20,9 @@ const state = {
   messages: [],
   lastSeq: 0,
   notes: [],
+  evidence: [],
   workflowInstance: null,
+  ragAdmin: null,
   composerTab: 'reply',
   phoneOpen: false,
   ws: null,
@@ -183,6 +185,7 @@ function setAuth(user) {
     state.selectedConvId = null;
     state.messages = [];
     state.notes = [];
+    state.evidence = [];
     state.workflowInstance = null;
     state.phoneOpen = false;
     $('phone-drawer').classList.add('hidden');
@@ -381,10 +384,11 @@ async function loadSelectedConversationDetails(fullReload) {
   const convId = state.selectedConvId;
   if (!convId) return;
   const after = fullReload ? 0 : state.lastSeq;
-  const [msgRes, wfRes, notesRes] = await Promise.all([
+  const [msgRes, wfRes, notesRes, evRes] = await Promise.all([
     api(`/v1/conversations/${convId}/messages${after > 0 ? `?after=${after}` : ''}`),
     api(`/v1/conversations/${convId}/workflow`).catch(() => ({ item: null })),
-    api(`/v1/conversations/${convId}/notes`).catch(() => ({ items: [] }))
+    api(`/v1/conversations/${convId}/notes`).catch(() => ({ items: [] })),
+    api(`/v1/conversations/${convId}/evidence`).catch(() => ({ items: [] }))
   ]);
 
   if (fullReload) {
@@ -397,6 +401,7 @@ async function loadSelectedConversationDetails(fullReload) {
   state.lastSeq = state.messages.length > 0 ? state.messages[state.messages.length - 1].seq : 0;
   state.workflowInstance = wfRes.item || null;
   state.notes = notesRes.items || [];
+  state.evidence = evRes.items || [];
 
   renderSelectedConversation();
 }
@@ -414,6 +419,7 @@ function renderSelectedHeader() {
     $('contact-summary-card').classList.add('hidden');
     $('transfer-card').classList.add('hidden');
     $('workflow-card').classList.add('hidden');
+    $('evidence-card').classList.add('hidden');
     $('notes-card').classList.add('hidden');
     return;
   }
@@ -451,6 +457,7 @@ function renderSelectedHeader() {
   const canSendCustomer = isMine;
   $('reply-input').disabled = !canSendCustomer;
   $('reply-submit-btn').disabled = !canSendCustomer;
+  $('copilot-btn').disabled = !canSendCustomer;
   $('reply-disabled-hint').classList.toggle('hidden', canSendCustomer);
 
   // Contact summary KV
@@ -536,7 +543,44 @@ function renderSelectedConversation() {
   box.scrollTop = box.scrollHeight;
 
   renderWorkflowCard();
+  renderEvidenceCard();
   renderNotesCard();
+}
+
+function renderEvidenceCard() {
+  const card = $('evidence-card');
+  const list = $('evidence-list');
+  card.classList.remove('hidden');
+  list.innerHTML = '';
+
+  if (!state.evidence || state.evidence.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.style.fontSize = '12px';
+    p.textContent = t('evidenceEmpty');
+    list.appendChild(p);
+    return;
+  }
+
+  for (const ev of state.evidence) {
+    const item = document.createElement('div');
+    item.className = 'note-item';
+    item.style.background = '#eef2ff';
+    item.style.borderColor = '#c7d2fe';
+    const head = document.createElement('div');
+    head.className = 'note-item-head';
+    head.style.color = '#3730a3';
+    const fname = document.createElement('span');
+    const lines = ev.startLine ? ` (L${ev.startLine}${ev.endLine ? `-${ev.endLine}` : ''})` : '';
+    fname.textContent = `📄 ${ev.filename}${lines}`;
+    const score = document.createElement('span');
+    score.textContent = `${Math.round((ev.score || 0) * 100)}%`;
+    head.append(fname, score);
+    const snip = document.createElement('div');
+    snip.textContent = ev.snippet;
+    item.append(head, snip);
+    list.appendChild(item);
+  }
 }
 
 function renderWorkflowCard() {
@@ -640,16 +684,19 @@ async function loadMetrics() {
 }
 
 async function loadAdminData() {
-  const [usersRes, deptsRes, wfRes] = await Promise.all([
+  const [usersRes, deptsRes, wfRes, ragRes] = await Promise.all([
     api('/v1/admin/users').catch(() => ({ items: [] })),
     api('/v1/departments').catch(() => ({ items: [] })),
-    api('/v1/workflows').catch(() => ({ active: null, items: [] }))
+    api('/v1/workflows').catch(() => ({ active: null, items: [] })),
+    api('/v1/admin/rag').catch(() => null)
   ]);
   state.members = usersRes.items || [];
   state.departments = deptsRes.items || [];
   state.activeWorkflowDef = wfRes.active || null;
+  state.ragAdmin = ragRes;
   renderDepartmentOptions();
   renderTransferSelectors();
+  renderRagAdmin();
 
   const uBody = $('admin-users-tbody');
   uBody.innerHTML = '';
@@ -700,6 +747,67 @@ async function loadAdminData() {
     $('wf-prompt-input').value = state.activeWorkflowDef.systemPrompt;
     $('wf-completion-input').value = state.activeWorkflowDef.completionMessage || '';
     $('wf-fields-input').value = JSON.stringify(state.activeWorkflowDef.fields, null, 2);
+  }
+}
+
+function renderRagAdmin() {
+  const data = state.ragAdmin;
+  const badge = $('rag-health-badge');
+  if (!data) {
+    badge.textContent = t('adminRagOffline');
+    badge.className = 'tag sla-danger';
+    return;
+  }
+
+  const ok = Boolean(data.health?.ok);
+  badge.textContent = ok
+    ? `${t('adminRagOnline')} · ${data.health.vectorsCount ?? 0} vetores`
+    : t('adminRagOffline');
+  badge.className = ok ? 'tag HUMAN' : 'tag sla-danger';
+
+  const cfg = data.config;
+  $('rag-enabled-input').checked = Boolean(cfg?.enabled);
+  $('rag-topk-input').value = String(cfg?.topK ?? 5);
+  $('rag-minscore-input').value = String(cfg?.minScore ?? 0.25);
+
+  const sel = $('rag-collection-select');
+  sel.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = t('adminRagSelectNone');
+  sel.appendChild(none);
+  for (const col of data.collections || []) {
+    const opt = document.createElement('option');
+    opt.value = col.id;
+    opt.dataset.name = col.name;
+    opt.textContent = `${col.name} (${col.documentCount} docs)`;
+    sel.appendChild(opt);
+  }
+  sel.value = cfg?.collectionId || '';
+
+  const colRef = cfg?.collectionName || cfg?.collectionId || 'piloto-etiquetas';
+  $('rag-cli-hint').textContent =
+    `node /home/roberto/projects/maia-rag/src/cli/index.js add ./catalogo.pdf --collection "${colRef}"`;
+
+  const docsEl = $('rag-docs-list');
+  docsEl.innerHTML = '';
+  const docs = data.documents || [];
+  if (docs.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = t('adminRagDocsEmpty');
+    docsEl.appendChild(p);
+  } else {
+    const ul = document.createElement('ul');
+    ul.className = 'conv-list';
+    for (const d of docs) {
+      const li = document.createElement('li');
+      li.className = 'conv-card';
+      li.style.cursor = 'default';
+      li.textContent = `📄 ${d.filename} · ${d.status} (${d.chunkCount} chunks)`;
+      ul.appendChild(li);
+    }
+    docsEl.appendChild(ul);
   }
 }
 
@@ -815,6 +923,30 @@ $('tab-note').onclick = () => {
   $('reply-form').classList.add('hidden');
 };
 
+$('copilot-btn').onclick = async () => {
+  const c = getSelectedConv();
+  if (!c) return;
+  const btn = $('copilot-btn');
+  btn.disabled = true;
+  btn.textContent = t('copilotThinking');
+  try {
+    const res = await api(`/v1/conversations/${c.id}/suggest`, { method: 'POST', body: '{}' });
+    if (res.draft) {
+      $('reply-input').value = res.draft;
+      $('copilot-banner').classList.remove('hidden');
+    }
+    if (Array.isArray(res.evidence) && res.evidence.length > 0) {
+      state.evidence = res.evidence;
+      renderEvidenceCard();
+    }
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.textContent = t('copilotSuggest');
+    renderSelectedHeader();
+  }
+};
+
 $('reply-form').onsubmit = async (e) => {
   e.preventDefault();
   const c = getSelectedConv();
@@ -833,6 +965,7 @@ $('reply-form').onsubmit = async (e) => {
     });
     $('reply-input').value = '';
     $('template-name-input').value = '';
+    $('copilot-banner').classList.add('hidden');
     await scheduleRefresh(true);
   } catch (err) {
     alert(err.message);
@@ -945,6 +1078,65 @@ $('admin-dept-form').onsubmit = async (e) => {
     await loadAdminData();
   } catch (err) {
     $('admin-dept-msg').textContent = err.message;
+  }
+};
+
+$('admin-rag-config-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('admin-rag-msg').textContent = '';
+  const sel = $('rag-collection-select');
+  const selectedOpt = sel.options[sel.selectedIndex];
+  try {
+    await api('/v1/admin/rag', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: $('rag-enabled-input').checked,
+        collection_id: sel.value || null,
+        collection_name: selectedOpt?.dataset?.name || null,
+        top_k: Number($('rag-topk-input').value),
+        min_score: Number($('rag-minscore-input').value)
+      })
+    });
+    $('admin-rag-msg').textContent = t('adminRagSaved');
+    await loadAdminData();
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+$('admin-rag-newcol-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('rag-newcol-name').value.trim();
+  if (!name) return;
+  try {
+    await api('/v1/admin/rag/collections', {
+      method: 'POST',
+      body: JSON.stringify({ name, bind: true })
+    });
+    $('rag-newcol-name').value = '';
+    await loadAdminData();
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+$('admin-rag-upload-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('admin-rag-upload-msg').textContent = '';
+  try {
+    await api('/v1/admin/rag/documents', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: $('rag-doc-filename').value.trim(),
+        content: $('rag-doc-content').value
+      })
+    });
+    $('rag-doc-filename').value = '';
+    $('rag-doc-content').value = '';
+    $('admin-rag-upload-msg').textContent = t('adminRagUploaded');
+    await loadAdminData();
+  } catch (err) {
+    alert(err.message);
   }
 };
 

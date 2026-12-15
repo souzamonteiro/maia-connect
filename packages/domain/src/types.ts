@@ -160,6 +160,35 @@ export interface TenantMetrics {
   deliveryFailedCount: number;
 }
 
+export interface TenantRagConfig {
+  tenantId: string;
+  enabled: boolean;
+  collectionId: string | null;
+  collectionName: string | null;
+  topK: number;
+  minScore: number;
+  updatedAt: string;
+}
+
+export interface RagEvidenceItem {
+  evidenceId: string;
+  documentId: string | null;
+  filename: string;
+  score: number;
+  snippet: string;
+  startLine: number | null;
+  endLine: number | null;
+  collectionId?: string | null;
+}
+
+export interface StoredMessageEvidence extends RagEvidenceItem {
+  id: string;
+  tenantId: string;
+  conversationId: string;
+  messageId: string;
+  createdAt: string;
+}
+
 export interface Message {
   id: string;
   tenantId: string;
@@ -226,46 +255,4 @@ export interface WorkflowInstance {
   revision: number;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface Department {
-  id: string;
-  tenantId: string;
-  slug: string;
-  name: string;
-  slaMinutes: number;
-  active: boolean;
-  createdAt: string;
-}
-
-export interface InternalNote {
-  id: string;
-  tenantId: string;
-  conversationId: string;
-  authorUserId: string;
-  authorName: string;
-  body: string;
-  createdAt: string;
-}
-
-export interface EnrichedConversation extends Conversation {
-  contactName: string | null;
-  contactIdentity: string | null;
-  assignedUserName: string | null;
-  channelProvider: Provider;
-  workflowState: WorkflowInstance['state'] | null;
-  lastMessagePreview: string | null;
-  windowOpen: boolean;
-  waitingSeconds: number;
-  slaMinutes: number;
-  slaBreached: boolean;
-}
-
-export interface TenantMetrics {
-  countsByState: Record<ConversationState, number>;
-  waitingCount: number;
-  breachedSlaCount: number;
-  avgWaitSeconds: number;
-  outboxByState: Record<OutboxState, number>;
-  deliveryFailedCount: number;
 }

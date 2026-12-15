@@ -62,7 +62,8 @@ export function buildWorkflowResponseSchema(
  */
 export function validateAndEvaluateAiOutput(
   rawText: string,
-  customFields?: WorkflowFieldDefinition[]
+  customFields?: WorkflowFieldDefinition[],
+  allowedEvidenceIds?: ReadonlySet<string>
 ): LlmDecision {
   let parsed: unknown;
   try {
@@ -77,6 +78,13 @@ export function validateAndEvaluateAiOutput(
 
   if (!validator(parsed)) {
     return { kind: 'handoff', reason: 'SCHEMA_VALIDATION_FAILED' };
+  }
+
+  // Deterministic citation grounding: drop any hallucinated evidence_ids not returned by authorized RAG.
+  if (allowedEvidenceIds) {
+    parsed.evidence_ids = parsed.evidence_ids.filter((id) => allowedEvidenceIds.has(id));
+  } else {
+    parsed.evidence_ids = [];
   }
 
   if (parsed.handoff_reason && parsed.handoff_reason.trim().length > 0) {

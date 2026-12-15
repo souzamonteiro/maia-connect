@@ -1,4 +1,6 @@
+import { OllamaGateway } from '@maia/llm';
 import { runMigrations, SqliteDatabase } from '@maia/persistence';
+import { MaiaRagClient } from '@maia/rag';
 import { resolveMetaWhatsAppConfig } from '@maia/whatsapp';
 import { buildApp, type AppWhatsAppMode } from './app.js';
 
@@ -19,6 +21,10 @@ const trustProxy: boolean | string =
       ? rawTrustProxy
       : false;
 
+const ragBaseUrl = (process.env.MAIA_RAG_BASE_URL ?? 'http://127.0.0.1:4310').trim();
+const ragTimeoutMs = Number(process.env.MAIA_RAG_TIMEOUT_MS ?? 10000);
+const llmProvider = process.env.LLM_PROVIDER ?? 'disabled';
+
 const sqlite = new SqliteDatabase({ path: sqlitePath });
 runMigrations(sqlite);
 
@@ -30,10 +36,23 @@ const metaWhatsApp =
       })
     : undefined;
 
+const ragClient = ragBaseUrl ? new MaiaRagClient({ baseUrl: ragBaseUrl, timeoutMs: ragTimeoutMs }) : undefined;
+const copilotLlm =
+  llmProvider === 'ollama'
+    ? new OllamaGateway({
+        baseUrl: process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434',
+        model: process.env.OLLAMA_MODEL ?? 'qwen2.5:3b',
+        timeoutMs: Number(process.env.OLLAMA_TIMEOUT_MS ?? 45000),
+        maxTokens: Number(process.env.OLLAMA_MAX_TOKENS ?? 512)
+      })
+    : undefined;
+
 const app = await buildApp({
   sqlite,
   whatsappMode,
   ...(metaWhatsApp ? { metaWhatsApp } : {}),
+  ...(ragClient ? { ragClient } : {}),
+  ...(copilotLlm ? { copilotLlm } : {}),
   cookieSecure,
   trustProxy
 });

@@ -2,6 +2,7 @@ import type { ChannelOutboundTransport } from '@maia/domain';
 import { OllamaGateway } from '@maia/llm';
 import { createLogger } from '@maia/observability';
 import { runMigrations, SqliteDatabase } from '@maia/persistence';
+import { MaiaRagClient } from '@maia/rag';
 import { TwilioSandboxTransport, twilioConfig } from '@maia/twilio';
 import { MetaWhatsAppAdapter, resolveMetaWhatsAppConfig } from '@maia/whatsapp';
 import { PollingWorker } from './worker.js';
@@ -14,6 +15,8 @@ const ollamaBaseUrl = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
 const ollamaModel = process.env.OLLAMA_MODEL ?? 'qwen2.5:3b';
 const ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS ?? 45000);
 const ollamaMaxTokens = Number(process.env.OLLAMA_MAX_TOKENS ?? 512);
+const ragBaseUrl = process.env.MAIA_RAG_BASE_URL ?? 'http://127.0.0.1:4310';
+const ragTimeoutMs = Number(process.env.MAIA_RAG_TIMEOUT_MS ?? 10000);
 const whatsappMode = process.env.WHATSAPP_MODE ?? 'simulator';
 const apiPort = Number(process.env.PORT ?? 3210);
 const apiHost = process.env.HOST ?? '127.0.0.1';
@@ -31,6 +34,8 @@ const llm =
       })
     : undefined;
 
+const rag = ragBaseUrl.trim() ? new MaiaRagClient({ baseUrl: ragBaseUrl, timeoutMs: ragTimeoutMs }) : undefined;
+
 const transports: ChannelOutboundTransport[] = [];
 
 if (whatsappMode === 'twilio') {
@@ -45,6 +50,7 @@ if (whatsappMode === 'twilio') {
 
 const worker = new PollingWorker(sqlite, {
   ...(llm ? { llm } : {}),
+  ...(rag ? { rag } : {}),
   ...(transports.length > 0 ? { transports } : {})
 });
 
@@ -54,6 +60,7 @@ logger.info(
     whatsappMode,
     llmProvider,
     ollamaModel: llmProvider === 'ollama' ? ollamaModel : null,
+    ragBaseUrl: rag ? ragBaseUrl : null,
     transports: transports.map((t) => t.provider)
   },
   'Worker started in SQLite polling mode'
