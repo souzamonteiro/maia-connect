@@ -12,6 +12,7 @@
     { "path": "../../packages/persistence" },
     { "path": "../../packages/identity" },
     { "path": "../../packages/llm" },
+    { "path": "../../packages/media" },
     { "path": "../../packages/rag" },
     { "path": "../../packages/simulator" },
     { "path": "../../packages/twilio" },

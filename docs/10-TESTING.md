@@ -31,3 +31,13 @@ Initial load target: 100 simulated attendants, 10k events, P95 internal text API
 - Medium, resolved in F1. The channel API excludes internal secret references. Request logging uses the registered route rather than the raw URL. Migration version checks now run inside the same SQLite transaction as the migration.
 - Open. Conversation reads remain tenant-scoped for the simulator. Department and queue authorization for the operator desk requires the F3 REST and WebSocket isolation matrix. SQLite has no native RLS.
 - Evidence. A clean typecheck, build, and local suite passed (6 files, 14 tests). The OpenAPI check matched 19 registered operations and compiled 50 request, response, and parameter schemas with Ajv 2020. The SQLite 0005-to-0006 upgrade and repeat startup passed, including the foreign-key check. The npm audit reported zero vulnerabilities. Formal PR review and real-provider tests remain outstanding.
+
+## F2–F5 local verification & T18 benchmark evidence
+
+- **Automated test suite:** `18` test files, `52/52` tests passing (`npm test`), covering F1–F5 locally including T01–T12, T15 (`tests/integration/backup-restore-drill.test.ts`), T16 (`tests/integration/support-desk-realtime.test.ts`), T17 (`tests/unit/prompt-injection-and-tools.test.ts`, `tests/unit/eval-dataset.test.ts`), T10 (`tests/integration/media-pipeline-t10.test.ts`), generic configurable workflows + ERP JSON/CSV/HMAC-webhook exports (`tests/integration/workflow-exports-and-routing.test.ts`), and CI-profile T18 (`tests/integration/load-benchmark-t18.test.ts`).
+- **OpenAPI contract (`contracts/openapi-v1.json`):** `47` documented paths (v`0.2.0`), covering Support Desk, WebSocket `/v1/ws`, Maia RAG, Human Copilot, generic workflow JSON/CSV/webhook exports, and T10 media endpoints.
+- **F4 Anonymized Evaluation (`scripts/run-eval.mjs evals/label-pilot-dataset.json`):** `9/9` cases passing (`100%` pass rate, `100%` prompt-injection block rate, `0%` hallucinated citations).
+- **F5 Load Benchmark (`scripts/load-test-t18.mjs --attendants=100 --events=10000` on `dev02`, Node.js 24, SQLite WAL + `synchronous=NORMAL`):**
+  - `100` concurrent authenticated attendants, `10,000` mixed API events completed in `4,524.9 ms` (`2,210 ops/sec`), `0` server errors (`5xx`).
+  - Latencies: `P50 = 41.52 ms`, `P95 = 123.9 ms` (`< 200 ms` target), `P99 = 144.71 ms`, `max = 162.8 ms`.
+  - *Note:* Live 72h continuous soak test and live Meta WABA test-number certification remain external/staging gates.

@@ -13,6 +13,7 @@
 - 12: future modules
 - 13: discovery and pending decisions
 - 14: external references
+- 15: end-to-end UAT & homologation script (`15-HOMOLOGACAO-UAT.md`, pt-BR)
 - contracts/: proposed internal contracts; not Meta endpoints
 - adr/: proposed/approved architectural decision records
 - prompts/: agent instructions

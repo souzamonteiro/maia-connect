@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import cookie from '@fastify/cookie';
@@ -42,7 +44,10 @@ import {
   type MetaCloudApiEmulator,
   type MetaWhatsAppConfig
 } from '@maia/whatsapp';
+import { ClamAvScanner, MediaPipelineService } from '@maia/media';
 import type { MaiaRagClient } from '@maia/rag';
+import { registerExportRoutes } from './export-routes.js';
+import { registerMediaRoutes } from './media-routes.js';
 import { registerRagRoutes, type CopilotLlm } from './rag-routes.js';
 import { RealtimeHub } from './realtime.js';
 import { registerSupportDeskRoutes } from './support-desk-routes.js';
@@ -70,6 +75,9 @@ export interface BuildAppOptions {
   metaEmulator?: MetaCloudApiEmulator;
   ragClient?: MaiaRagClient;
   copilotLlm?: CopilotLlm;
+  mediaService?: MediaPipelineService;
+  allowInsecureExportWebhook?: boolean;
+  rateLimitMax?: number;
   trustProxy?: boolean | string;
   sessionTtlSeconds?: number;
 }
@@ -112,7 +120,7 @@ export async function buildApp(options: BuildAppOptions) {
       }
     }
   });
-  await app.register(rateLimit, { max: 400, timeWindow: '1 minute' });
+  await app.register(rateLimit, { max: options.rateLimitMax ?? 400, timeWindow: '1 minute' });
   await app.register(websocket);
 
   app.addHook('onRequest', async (request) => {
@@ -735,6 +743,42 @@ export async function buildApp(options: BuildAppOptions) {
       });
     });
   }
+
+  const mediaService =
+    options.mediaService ??
+    new MediaPipelineService(options.sqlite, {
+      storageDir: process.env.MEDIA_STORAGE_DIR ?? join(tmpdir(), 'maia-connect-media'),
+      signingSecret: process.env.MEDIA_SIGNING_SECRET ?? randomUUID(),
+      maxBytes: Number(process.env.MEDIA_MAX_BYTES ?? 10 * 1024 * 1024),
+      scanner: new ClamAvScanner({
+        host: process.env.CLAMAV_HOST ?? '127.0.0.1',
+        port: Number(process.env.CLAMAV_PORT ?? 3310)
+      })
+    });
+
+  await app.register(async (scope) => {
+    registerExportRoutes(scope, {
+      sqlite: options.sqlite,
+      requireAuth,
+      ...(options.allowInsecureExportWebhook !== undefined
+        ? { allowInsecureExportWebhook: options.allowInsecureExportWebhook }
+        : {})
+    });
+  });
+
+  await app.register(async (scope) => {
+    registerMediaRoutes(scope, {
+      sqlite: options.sqlite,
+      mediaService,
+      requireAuth,
+      defaultProvider:
+        whatsappMode === 'whatsapp' || whatsappMode === 'whatsapp_simulator'
+          ? 'whatsapp'
+          : whatsappMode === 'twilio'
+            ? 'twilio'
+            : 'simulator'
+    });
+  });
 
   if (whatsappMode === 'twilio') {
     const config = options.twilio ?? twilioConfig(process.env);

@@ -108,7 +108,10 @@ export class OllamaGateway {
 
       this.consecutiveFailures = 0;
       this.circuitOpenUntil = 0;
-      return validateAndEvaluateAiOutput(content, input.workflowDefinition?.fields, allowedEvidenceIds);
+      return validateAndEvaluateAiOutput(content, input.workflowDefinition?.fields, allowedEvidenceIds, {
+        collectedFields: input.collectedFields ?? null,
+        ...(input.customerLocale ? { locale: input.customerLocale } : {})
+      });
     } catch {
       this.recordFailure();
       return { kind: 'handoff', reason: 'LLM_UNAVAILABLE' };

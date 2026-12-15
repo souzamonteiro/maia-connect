@@ -20,7 +20,8 @@ import {
   type TransportProvider,
   type WorkflowDefinition,
   type WorkflowFieldDefinition,
-  type WorkflowInstance
+  type WorkflowInstance,
+  type WorkflowStageDefinition
 } from '@maia/domain';
 import type { SqliteDatabase } from './database.js';
 
@@ -699,6 +700,7 @@ export class ConversationRepository {
     expectedEpoch: number;
     reason: string;
     optionalReplyBody?: string;
+    department?: string | null;
   }): boolean {
     return this.sqlite.withImmediateTransaction((db) => {
       const convRow = db
@@ -748,11 +750,12 @@ export class ConversationRepository {
         }
       }
 
+      const targetDept = params.department?.trim() || null;
       db.prepare(
         `UPDATE conversations
-         SET state = 'QUEUED', epoch = ?, seq = ?, updated_at = ?
+         SET state = 'QUEUED', epoch = ?, seq = ?, department = COALESCE(?, department), updated_at = ?
          WHERE tenant_id = ? AND id = ?`
-      ).run(nextEpoch, nextSeq, now, params.tenantId, params.conversationId);
+      ).run(nextEpoch, nextSeq, targetDept, now, params.tenantId, params.conversationId);
 
       db.prepare(
         `INSERT INTO audit_logs (
@@ -764,7 +767,7 @@ export class ConversationRepository {
         params.tenantId,
         params.conversationId,
         randomUUID(),
-        JSON.stringify({ reason: params.reason }),
+        JSON.stringify({ reason: params.reason, ...(targetDept ? { department: targetDept } : {}) }),
         now
       );
 
@@ -1038,19 +1041,29 @@ export class WorkflowRepository {
     version: number;
     systemPrompt: string;
     fields: WorkflowFieldDefinition[];
+    stages?: WorkflowStageDefinition[];
     completionMessage?: string | null;
+    targetDepartment?: string | null;
+    handoffDepartment?: string | null;
+    exportOnComplete?: boolean;
   }): WorkflowDefinition {
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     const completionMessage = params.completionMessage ?? null;
+    const stages = params.stages ?? [];
+    const targetDepartment = params.targetDepartment?.trim().toLowerCase() || null;
+    const handoffDepartment = params.handoffDepartment?.trim().toLowerCase() || null;
+    const exportOnComplete = params.exportOnComplete ?? true;
     this.sqlite.withImmediateTransaction((db) => {
       db.prepare(`UPDATE workflow_definitions SET active = 0 WHERE tenant_id = ? AND active = 1`).run(
         params.tenantId
       );
       db.prepare(
         `INSERT INTO workflow_definitions (
-          id, tenant_id, name, version, system_prompt, fields_json, completion_message, active, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`
+          id, tenant_id, name, version, system_prompt, fields_json, stages_json,
+          completion_message, target_department, handoff_department, export_on_complete,
+          active, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
       ).run(
         id,
         params.tenantId,
@@ -1058,7 +1071,11 @@ export class WorkflowRepository {
         params.version,
         params.systemPrompt,
         JSON.stringify(params.fields),
+        JSON.stringify(stages),
         completionMessage,
+        targetDepartment,
+        handoffDepartment,
+        exportOnComplete ? 1 : 0,
         createdAt
       );
     });
@@ -1069,7 +1086,11 @@ export class WorkflowRepository {
       version: params.version,
       systemPrompt: params.systemPrompt,
       fields: params.fields,
+      stages,
       completionMessage,
+      targetDepartment,
+      handoffDepartment,
+      exportOnComplete,
       active: true,
       createdAt
     };
@@ -1083,18 +1104,14 @@ export class WorkflowRepository {
          ORDER BY version DESC LIMIT 1`
       )
       .get(tenantId) as Record<string, unknown> | undefined;
-    if (!row) return null;
-    return {
-      id: String(row.id),
-      tenantId: String(row.tenant_id),
-      name: String(row.name),
-      version: Number(row.version),
-      systemPrompt: String(row.system_prompt),
-      fields: JSON.parse(String(row.fields_json)) as WorkflowFieldDefinition[],
-      completionMessage: row.completion_message === null || row.completion_message === undefined ? null : String(row.completion_message),
-      active: Boolean(row.active),
-      createdAt: String(row.created_at)
-    };
+    return row ? mapWorkflowDefinition(row) : null;
+  }
+
+  getDefinitionById(tenantId: string, definitionId: string): WorkflowDefinition | null {
+    const row = this.sqlite.db
+      .prepare(`SELECT * FROM workflow_definitions WHERE tenant_id = ? AND id = ?`)
+      .get(tenantId, definitionId) as Record<string, unknown> | undefined;
+    return row ? mapWorkflowDefinition(row) : null;
   }
 
   listDefinitions(tenantId: string): WorkflowDefinition[] {
@@ -1105,20 +1122,7 @@ export class WorkflowRepository {
          ORDER BY active DESC, version DESC, created_at DESC`
       )
       .all(tenantId) as Array<Record<string, unknown>>;
-    return rows.map((row) => ({
-      id: String(row.id),
-      tenantId: String(row.tenant_id),
-      name: String(row.name),
-      version: Number(row.version),
-      systemPrompt: String(row.system_prompt),
-      fields: JSON.parse(String(row.fields_json)) as WorkflowFieldDefinition[],
-      completionMessage:
-        row.completion_message === null || row.completion_message === undefined
-          ? null
-          : String(row.completion_message),
-      active: Boolean(row.active),
-      createdAt: String(row.created_at)
-    }));
+    return rows.map(mapWorkflowDefinition);
   }
 
   replaceFieldsByOperator(params: {
@@ -1226,6 +1230,7 @@ export class WorkflowRepository {
         fields: initialFields,
         state: 'COLLECTING',
         revision: 1,
+        exportedAt: null,
         createdAt: now,
         updatedAt: now
       };
@@ -1295,6 +1300,43 @@ export class WorkflowRepository {
   }
 }
 
+function mapWorkflowDefinition(row: Record<string, unknown>): WorkflowDefinition {
+  let stages: WorkflowStageDefinition[] = [];
+  if (row.stages_json) {
+    try {
+      const parsed = JSON.parse(String(row.stages_json));
+      if (Array.isArray(parsed)) stages = parsed as WorkflowStageDefinition[];
+    } catch {
+      stages = [];
+    }
+  }
+  return {
+    id: String(row.id),
+    tenantId: String(row.tenant_id),
+    name: String(row.name),
+    version: Number(row.version),
+    systemPrompt: String(row.system_prompt),
+    fields: JSON.parse(String(row.fields_json)) as WorkflowFieldDefinition[],
+    stages,
+    completionMessage:
+      row.completion_message === null || row.completion_message === undefined
+        ? null
+        : String(row.completion_message),
+    targetDepartment:
+      row.target_department === null || row.target_department === undefined
+        ? null
+        : String(row.target_department),
+    handoffDepartment:
+      row.handoff_department === null || row.handoff_department === undefined
+        ? null
+        : String(row.handoff_department),
+    exportOnComplete:
+      row.export_on_complete === undefined ? true : Boolean(row.export_on_complete),
+    active: Boolean(row.active),
+    createdAt: String(row.created_at)
+  };
+}
+
 function mapWorkflowInstance(row: Record<string, unknown>): WorkflowInstance {
   return {
     id: String(row.id),
@@ -1305,6 +1347,7 @@ function mapWorkflowInstance(row: Record<string, unknown>): WorkflowInstance {
     fields: JSON.parse(String(row.fields_json)) as Record<string, string | number | null>,
     state: row.state as WorkflowInstance['state'],
     revision: Number(row.revision),
+    exportedAt: row.exported_at === null || row.exported_at === undefined ? null : String(row.exported_at),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at)
   };

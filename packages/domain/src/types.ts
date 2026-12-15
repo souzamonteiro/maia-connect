@@ -40,6 +40,9 @@ export type PermissionAction =
   | 'note:write'
   | 'workflow:edit'
   | 'workflow:manage'
+  | 'workflow:export'
+  | 'media:read'
+  | 'media:upload'
   | 'department:manage'
   | 'message:send_manual'
   | 'audit:read'
@@ -232,6 +235,13 @@ export interface WorkflowFieldDefinition {
   required: boolean;
 }
 
+export interface WorkflowStageDefinition {
+  key: string;
+  title: string;
+  instructions: string;
+  fields: string[];
+}
+
 export interface WorkflowDefinition {
   id: string;
   tenantId: string;
@@ -239,7 +249,11 @@ export interface WorkflowDefinition {
   version: number;
   systemPrompt: string;
   fields: WorkflowFieldDefinition[];
+  stages: WorkflowStageDefinition[];
   completionMessage: string | null;
+  targetDepartment: string | null;
+  handoffDepartment: string | null;
+  exportOnComplete: boolean;
   active: boolean;
   createdAt: string;
 }
@@ -253,6 +267,60 @@ export interface WorkflowInstance {
   fields: Record<string, string | number | null>;
   state: 'COLLECTING' | 'COMPLETED' | 'HANDOFF';
   revision: number;
+  exportedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowExportDestination {
+  id: string;
+  tenantId: string;
+  name: string;
+  targetUrl: string;
+  hasSigningSecret: boolean;
+  triggerOnComplete: boolean;
+  triggerOnHandoff: boolean;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowExportDelivery {
+  id: string;
+  tenantId: string;
+  destinationId: string | null;
+  conversationId: string;
+  workflowInstanceId: string;
+  eventType: 'workflow.completed' | 'workflow.handoff' | 'workflow.manual_export';
+  idempotencyKey: string;
+  payloadJson: string;
+  state: 'PENDING' | 'DELIVERED' | 'FAILED';
+  attempts: number;
+  httpStatus: number | null;
+  lastError: string | null;
+  nextAttemptAt: string;
+  createdAt: string;
+  deliveredAt: string | null;
+}
+
+export type MediaScanStatus = 'PENDING' | 'CLEAN' | 'INFECTED' | 'QUARANTINED' | 'SCAN_FAILED';
+
+export interface MediaAttachment {
+  id: string;
+  tenantId: string;
+  conversationId: string;
+  messageId: string | null;
+  provider: TransportProvider;
+  providerMediaId: string | null;
+  filename: string;
+  declaredMime: string | null;
+  detectedMime: string | null;
+  sizeBytes: number;
+  sha256: string;
+  storageRelPath: string;
+  scanStatus: MediaScanStatus;
+  scanDetail: string | null;
+  quarantineReason: string | null;
   createdAt: string;
   updatedAt: string;
 }

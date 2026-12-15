@@ -172,6 +172,12 @@
           <p class="muted" style="font-size:12px;margin:0 0 10px" data-i18n="recordSubtitle"></p>
           <form id="workflow-edit-form" class="form-stack"></form>
           <p id="workflow-save-msg" class="success-text"></p>
+          <div id="workflow-export-actions" class="filter-row hidden" style="margin-top:8px;flex-wrap:wrap">
+            <button id="conv-export-json-btn" class="btn btn-secondary btn-sm" type="button" data-i18n="exportJsonBtn">Exportar JSON</button>
+            <button id="conv-export-csv-btn" class="btn btn-secondary btn-sm" type="button" data-i18n="exportCsvBtn">Exportar CSV</button>
+            <button id="conv-export-push-btn" class="btn btn-outline btn-sm" type="button" data-i18n="exportPushBtn">Enviar ao ERP</button>
+          </div>
+          <p id="workflow-export-msg" class="success-text"></p>
         </div>
 
         <div id="evidence-card" class="panel-section hidden">
@@ -215,7 +221,7 @@
           <strong data-i18n="adminCreateUser">Adicionar Membro</strong>
           <label class="field"><span data-i18n="adminDisplayName">Nome</span><input name="display_name" required /></label>
           <label class="field"><span data-i18n="email">E-mail</span><input name="email" type="email" required /></label>
-          <label class="field"><span data-i18n="password">Senha</span><input name="password" type="password" minlength="8" required /></label>
+          <label class="field"><span data-i18n="password">Senha</span><input name="password" type="password" minlength="10" placeholder="Min. 10" required /></label>
           <div class="filter-row">
             <select name="role" required>
               <option value="attendant">attendant</option>
@@ -342,11 +348,76 @@
             <span data-i18n="adminWorkflowFields">Campos da Ficha (JSON)</span>
             <textarea id="wf-fields-input" name="fields_json" rows="7" style="font-family:monospace;font-size:12px" required></textarea>
           </label>
+          <label class="field">
+            <span data-i18n="adminWorkflowStages">Etapas / Caminho da Conversa (JSON opcional)</span>
+            <textarea id="wf-stages-input" name="stages_json" rows="4" style="font-family:monospace;font-size:12px" placeholder='[{"key":"triagem","title":"Triagem","instructions":"Colete os dados iniciais","fields":["quantity","dimensions"]}]'></textarea>
+          </label>
+          <div class="filter-row">
+            <label class="field" style="flex:1">
+              <span data-i18n="adminWorkflowTargetDept">Departamento ao concluir coleta</span>
+              <input id="wf-target-dept-input" name="target_department" placeholder="comercial" />
+            </label>
+            <label class="field" style="flex:1">
+              <span data-i18n="adminWorkflowHandoffDept">Departamento para transbordo/escalonamento</span>
+              <input id="wf-handoff-dept-input" name="handoff_department" placeholder="tecnico" />
+            </label>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px">
+            <input id="wf-export-complete-input" type="checkbox" checked />
+            <span data-i18n="adminWorkflowExportComplete">Disparar exportação automática ao concluir coleta</span>
+          </label>
           <div>
             <button class="btn" type="submit" data-i18n="adminWorkflowSave">Publicar Nova Versão do Workflow</button>
           </div>
           <p id="admin-wf-msg" class="success-text"></p>
         </form>
+      </div>
+
+      <div class="admin-card full">
+        <h2 data-i18n="adminExportTitle">Exportação de Dados &amp; Integração ERP / CRM</h2>
+        <p class="muted" style="font-size:13px;margin:0 0 14px" data-i18n="adminExportSubtitle"></p>
+
+        <div class="filter-row" style="margin-bottom:16px;flex-wrap:wrap">
+          <a class="btn btn-secondary btn-sm" href="/v1/workflows/exports?format=csv&state=COMPLETED" target="_blank" rel="noopener" data-i18n="adminExportBatchCsv">Baixar Concluídos (CSV)</a>
+          <a class="btn btn-secondary btn-sm" href="/v1/workflows/exports?format=json" target="_blank" rel="noopener" data-i18n="adminExportBatchJson">Baixar Todos (JSON)</a>
+          <a class="btn btn-outline btn-sm" href="/v1/workflows/exports?format=csv&only_unexported=true&mark_exported=true" target="_blank" rel="noopener" data-i18n="adminExportBatchNewCsv">Baixar Novos &amp; Marcar Exportados (CSV)</a>
+        </div>
+
+        <div class="admin-grid">
+          <form id="admin-export-form" class="form-stack">
+            <label class="field">
+              <span data-i18n="adminExportDestName">Nome da integração</span>
+              <input id="export-dest-name" placeholder="ERP Produção" value="ERP Webhook" required />
+            </label>
+            <label class="field">
+              <span data-i18n="adminExportDestUrl">URL do Webhook HTTPS do ERP/CRM</span>
+              <input id="export-dest-url" type="url" placeholder="https://erp.empresa.com.br/api/maia-connect/import" required />
+            </label>
+            <label class="field">
+              <span data-i18n="adminExportDestSecret">Segredo de assinatura HMAC-SHA256</span>
+              <input id="export-dest-secret" type="password" placeholder="Deixe vazio para manter o atual" />
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px">
+              <input id="export-trig-complete" type="checkbox" checked />
+              <span data-i18n="adminExportTrigComplete">Enviar automaticamente quando o workflow concluir</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px">
+              <input id="export-trig-handoff" type="checkbox" />
+              <span data-i18n="adminExportTrigHandoff">Enviar automaticamente em transbordo humano</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600">
+              <input id="export-enabled" type="checkbox" />
+              <span data-i18n="adminExportEnabled">Ativar envio automático por webhook</span>
+            </label>
+            <button class="btn btn-sm" type="submit" data-i18n="adminExportSave">Salvar Integração ERP</button>
+            <p id="admin-export-msg" class="success-text"></p>
+          </form>
+
+          <div>
+            <strong style="display:block;margin-bottom:8px" data-i18n="adminExportDeliveriesTitle">Histórico Recente de Envios ao ERP</strong>
+            <div id="admin-export-deliveries" style="font-size:12px"></div>
+          </div>
+        </div>
       </div>
     </div>
   </section>

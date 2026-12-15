@@ -90,7 +90,11 @@ export class MaiaChatGateway {
       return validateAndEvaluateAiOutput(
         cleaned,
         input.workflowDefinition?.fields,
-        allowedEvidenceIds
+        allowedEvidenceIds,
+        {
+          collectedFields: input.collectedFields ?? null,
+          ...(input.customerLocale ? { locale: input.customerLocale } : {})
+        }
       );
     } catch {
       this.recordFailure();

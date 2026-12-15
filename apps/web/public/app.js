@@ -377,6 +377,12 @@ async function selectConversation(conversationId) {
   state.messages = [];
   state.lastSeq = 0;
   renderConversations();
+  const conv = getSelectedConv();
+  if (conv && state.phoneOpen && isWhatsAppSim && conv.contactIdentity) {
+    $('phone-from-input').value = conv.contactIdentity;
+    if (conv.contactName) $('phone-name-input').value = conv.contactName;
+    void loadPhoneFeed();
+  }
   await loadSelectedConversationDetails(true);
 }
 
@@ -621,6 +627,11 @@ function renderWorkflowCard() {
   submit.type = 'submit';
   submit.textContent = t('recordSave');
   form.appendChild(submit);
+
+  const exportBar = $('workflow-export-actions');
+  if (exportBar) {
+    exportBar.classList.toggle('hidden', !inst);
+  }
 }
 
 function renderNotesCard() {
@@ -684,19 +695,22 @@ async function loadMetrics() {
 }
 
 async function loadAdminData() {
-  const [usersRes, deptsRes, wfRes, ragRes] = await Promise.all([
+  const [usersRes, deptsRes, wfRes, ragRes, exportRes] = await Promise.all([
     api('/v1/admin/users').catch(() => ({ items: [] })),
     api('/v1/departments').catch(() => ({ items: [] })),
     api('/v1/workflows').catch(() => ({ active: null, items: [] })),
-    api('/v1/admin/rag').catch(() => null)
+    api('/v1/admin/rag').catch(() => null),
+    api('/v1/admin/export-destination').catch(() => null)
   ]);
   state.members = usersRes.items || [];
   state.departments = deptsRes.items || [];
   state.activeWorkflowDef = wfRes.active || null;
   state.ragAdmin = ragRes;
+  state.exportAdmin = exportRes;
   renderDepartmentOptions();
   renderTransferSelectors();
   renderRagAdmin();
+  renderExportAdmin();
 
   const uBody = $('admin-users-tbody');
   uBody.innerHTML = '';
@@ -747,7 +761,44 @@ async function loadAdminData() {
     $('wf-prompt-input').value = state.activeWorkflowDef.systemPrompt;
     $('wf-completion-input').value = state.activeWorkflowDef.completionMessage || '';
     $('wf-fields-input').value = JSON.stringify(state.activeWorkflowDef.fields, null, 2);
+    $('wf-stages-input').value = JSON.stringify(state.activeWorkflowDef.stages || [], null, 2);
+    $('wf-target-dept-input').value = state.activeWorkflowDef.targetDepartment || '';
+    $('wf-handoff-dept-input').value = state.activeWorkflowDef.handoffDepartment || '';
+    $('wf-export-complete-input').checked = state.activeWorkflowDef.exportOnComplete !== false;
   }
+}
+
+function renderExportAdmin() {
+  const data = state.exportAdmin;
+  const listEl = $('admin-export-deliveries');
+  if (!data) return;
+  const dest = data.destination;
+  if (dest) {
+    $('export-dest-name').value = dest.name || 'ERP Webhook';
+    $('export-dest-url').value = dest.targetUrl || '';
+    $('export-trig-complete').checked = Boolean(dest.triggerOnComplete);
+    $('export-trig-handoff').checked = Boolean(dest.triggerOnHandoff);
+    $('export-enabled').checked = Boolean(dest.enabled);
+  }
+  listEl.innerHTML = '';
+  const deliveries = data.deliveries || [];
+  if (deliveries.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = t('adminExportDeliveriesEmpty');
+    listEl.appendChild(p);
+    return;
+  }
+  const ul = document.createElement('ul');
+  ul.className = 'conv-list';
+  for (const d of deliveries) {
+    const li = document.createElement('li');
+    li.className = 'conv-card';
+    li.style.cursor = 'default';
+    li.textContent = `${d.state} · ${d.eventType} · HTTP ${d.httpStatus ?? '—'} · ${formatTimestamp(d.createdAt, state.locale)}${d.lastError ? ` (${d.lastError})` : ''}`;
+    ul.appendChild(li);
+  }
+  listEl.appendChild(ul);
 }
 
 function renderRagAdmin() {
@@ -1145,16 +1196,70 @@ $('admin-workflow-form').onsubmit = async (e) => {
   $('admin-wf-msg').textContent = '';
   try {
     const fields = JSON.parse($('wf-fields-input').value);
+    const rawStages = $('wf-stages-input').value.trim();
+    const stages = rawStages ? JSON.parse(rawStages) : [];
     await api('/v1/admin/workflows', {
       method: 'POST',
       body: JSON.stringify({
         name: $('wf-name-input').value.trim(),
         system_prompt: $('wf-prompt-input').value,
         completion_message: $('wf-completion-input').value.trim() || null,
-        fields
+        fields,
+        stages,
+        target_department: $('wf-target-dept-input').value.trim() || null,
+        handoff_department: $('wf-handoff-dept-input').value.trim() || null,
+        export_on_complete: $('wf-export-complete-input').checked
       })
     });
     $('admin-wf-msg').textContent = t('adminWorkflowSaved');
+    await loadAdminData();
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+$('conv-export-json-btn').onclick = () => {
+  const c = getSelectedConv();
+  if (!c) return;
+  window.open(`/v1/conversations/${encodeURIComponent(c.id)}/export?format=json`, '_blank', 'noopener');
+};
+
+$('conv-export-csv-btn').onclick = () => {
+  const c = getSelectedConv();
+  if (!c) return;
+  window.open(`/v1/conversations/${encodeURIComponent(c.id)}/export?format=csv`, '_blank', 'noopener');
+};
+
+$('conv-export-push-btn').onclick = async () => {
+  const c = getSelectedConv();
+  if (!c) return;
+  $('workflow-export-msg').textContent = '';
+  try {
+    await api(`/v1/conversations/${c.id}/export/push`, { method: 'POST', body: '{}' });
+    $('workflow-export-msg').textContent = t('exportPushQueued');
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+$('admin-export-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('admin-export-msg').textContent = '';
+  try {
+    const secret = $('export-dest-secret').value.trim();
+    await api('/v1/admin/export-destination', {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: $('export-dest-name').value.trim(),
+        target_url: $('export-dest-url').value.trim(),
+        ...(secret ? { signing_secret: secret } : {}),
+        trigger_on_complete: $('export-trig-complete').checked,
+        trigger_on_handoff: $('export-trig-handoff').checked,
+        enabled: $('export-enabled').checked
+      })
+    });
+    $('export-dest-secret').value = '';
+    $('admin-export-msg').textContent = t('adminExportSaved');
     await loadAdminData();
   } catch (err) {
     alert(err.message);

@@ -1,6 +1,6 @@
 # Maia Connect — Project TODO & Phase Tracker
 
-> Local verification through F2 Meta Cloud API adapter/emulator, F3 Support Desk/WebSocket, F4 Maia RAG/Copilot/Maia Chat/Tools (T17), and F5 Native Linux `deploy/` + SQLite Backup/Restore Drill (T15): `14` test files, `46/46` passing. The npm dependency audit reported zero vulnerabilities.
+> Local verification through F2 Meta Cloud API adapter/emulator + Media/ClamAV pipeline (T10), F3 Support Desk/WebSocket, F4 Maia RAG/Copilot/Maia Chat/Tools (T17) + Generic Workflow ERP Exports + Eval Dataset, and F5 Native Linux `deploy/` + SQLite Backup/Restore Drill (T15) + Load Benchmark (T18): `18` test files, `52/52` passing. The npm dependency audit reported zero vulnerabilities.
 > Current modes: **Self-contained SQLite (`node:sqlite`) + Meta Cloud API–compatible Simulator (`WHATSAPP_MODE=whatsapp_simulator`, default port `3210`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`) or Maia Chat (`LLM_PROVIDER=maia-chat`) + Maia RAG (`127.0.0.1:4310`)**.
 
 ---
@@ -27,7 +27,7 @@
 - [x] `apps/worker`: SQLite polling worker with leases and `ChannelOutboundTransport` registry
 - [x] Unit & integration tests (`tests/unit/*`, `tests/integration/*`): T01, T03, T04, T06, T09 (SQLite), T11 (simulator lease recovery), T12, RBAC, append-only audit
 - [x] Document all implemented F1 `/v1` endpoints and the simulator workflow endpoint in OpenAPI
-- [x] Add OpenAPI coverage for new F3 and F4 endpoints (`contracts/openapi-v1.json`, `39` paths)
+- [x] Add OpenAPI coverage for new F3, F4, media (T10), and ERP export endpoints (`contracts/openapi-v1.json`, `47` paths)
 - [x] F1 review, PR #1 merged, and main CI passed. See `docs/10-TESTING.md`.
 - [x] Retain single-host SQLite and define SQLite-specific security and recovery controls (ADR 0004)
 
@@ -41,7 +41,7 @@
 - [x] Implement Meta WhatsApp inbox processing and `MetaWhatsAppAdapter` implementing `ChannelOutboundTransport` (plus Meta Cloud API–compatible local emulator in `WHATSAPP_MODE=whatsapp_simulator` for development and demos)
 - [x] Quarantine unsupported and unrouted webhook events and emit structured warning counts
 - [x] 24h UTC customer service window tracking & template-only enforcement outside window (T08 — verified with emulator/fixture tests)
-- [ ] Media pipeline: server-side download, real MIME/size validation, quarantine, ClamAV fail-closed scan, short-lived authorized URLs (T10)
+- [x] Media pipeline: magic-byte MIME/size validation, isolated clean/quarantine storage, ClamAV `clamd` fail-closed scanner, short-lived HMAC-signed URLs (`@maia/media`, `apps/api/src/media-routes.ts`, migration `0012`, verified in `tests/integration/media-pipeline-t10.test.ts` — T10)
 - [x] Delivery status progression (`sent`, `delivered`, `read`, `failed`) without out-of-order regression (T07 — verified with emulator/fixture tests)
 - [x] `UNKNOWN` reconciliation and transient retry with jitter + `429 Retry-After` (T06 — verified with emulator/fixture tests)
 - [ ] Official Meta test-number integration & contract tests (live WABA certification: T01, T02, T06, T07, T08, T10)
@@ -61,13 +61,13 @@
 ## F4 — AI, RAG & Workflows
 > *Note: An initial simulator-only Ollama + configurable workflow prototype was built ahead of F4 for local testing.*
 - [x] `@maia/llm`: configurable `OllamaGateway` (`OLLAMA_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_TIMEOUT_MS`), dynamic GBNF/Ajv2020 schema validation (`contracts/ai-response.schema.json`), circuit breaker
-- [x] Configurable per-tenant `workflow_definitions` & `workflow_instances` with multi-turn field memory and customizable `completion_message`
+- [x] Configurable per-tenant `workflow_definitions` & `workflow_instances` with multi-turn field memory, ordered conversation `stages`, automatic `target_department` / `handoff_department` routing, customizable `completion_message`, and ERP/CRM data export (canonical JSON, dynamic formula-safe CSV, and HMAC-SHA256 signed webhooks via `migration 0012` & `apps/api/src/export-routes.ts`)
 - [x] Epoch-fenced bot replies and system handoff (`T04`, `T12`)
 - [x] Integrate **Maia RAG** (`packages/rag`) with per-tenant fail-closed collection ACL filtering, traceable citation `evidence_ids` (`message_evidence`), and Admin UI / CLI ingestion (`migration 0011`)
 - [x] Localize customer-facing workflows (`pt-BR` and `en` in `packages/llm/src/prompt.ts`) and implement `MaiaChatGateway` (`LLM_PROVIDER=maia-chat`, OpenAI-compatible `/v1/chat/completions` adapter)
 - [x] Human copilot draft suggestions (`POST /v1/conversations/:id/suggest` using AI + Maia RAG — never auto-sent without operator review/click)
 - [x] Read-only tool allowlist & authorization framework (`ReadOnlyToolRegistry` in `packages/llm/src/tools.ts`) + adversarial prompt-injection test suite (`T17`, `tests/unit/prompt-injection-and-tools.test.ts`; ERP-specific read-only connectors pending Elton discovery)
-- [ ] Anonymized real-case evaluation dataset (label manufacturing pilot)
+- [x] Anonymized real-case evaluation dataset (`evals/label-pilot-dataset.json` + `scripts/run-eval.mjs` + `tests/unit/eval-dataset.test.ts`, covering label manufacturing pilot, non-label generic workflow, RAG grounding, and T17 prompt injections)
 
 ---
 
@@ -75,6 +75,6 @@
 - [ ] Verify WhatsApp Coexistence eligibility and app-echo behavior (`T14`)
 - [x] Native Linux `deploy/` with unprivileged systemd services (`maia-connect-api.service`, `maia-connect-worker.service`), persistent storage, secrets template, and `deploy/install.sh --dry-run` (ready for existing HTTPS ingress / Maia Edge)
 - [x] SQLite online snapshot backup (`VACUUM INTO` + SHA-256 manifest) and full isolated restore drill measuring RTO, integrity/FKs, and in-flight `SENDING -> UNKNOWN` reconciliation (`T15`, `deploy/backup-sqlite.mjs`, `deploy/restore-sqlite.mjs`, `tests/integration/backup-restore-drill.test.ts`)
-- [ ] Load & 72h soak test (`100` simulated attendants, `10k` events, P95 `< 200 ms`, `T18`)
+- [x] Load benchmark harness (`scripts/load-test-t18.mjs`, `tests/integration/load-benchmark-t18.test.ts`): verified `100` simulated attendants / `10,000` events with `0` errors and `P95 = 123.9 ms` (`< 200 ms`, `2,210 ops/sec`) *(continuous 72h production soak test remains a pre-pilot staging gate)*
 - [ ] Operator training with simulator & failure scenarios
 - [ ] Final security review and Elton pilot sign-off

@@ -1,5 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { ValidationError } from '@maia/domain';
 
 const scryptAsync = promisify(scrypt);
 const KEY_LENGTH = 64;
@@ -7,7 +8,7 @@ const KEY_LENGTH = 64;
 /** Hashes a password using Node.js built-in scrypt with a random 16-byte salt. */
 export async function hashPassword(password: string): Promise<string> {
   if (password.length < 10) {
-    throw new Error('Password must be at least 10 characters long');
+    throw new ValidationError('Password must be at least 10 characters long', 'PASSWORD_TOO_SHORT');
   }
   const salt = randomBytes(16).toString('hex');
   const derived = (await scryptAsync(password, salt, KEY_LENGTH)) as Buffer;

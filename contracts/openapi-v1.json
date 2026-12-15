@@ -2000,6 +2000,209 @@
           }
         }
       }
+    },
+    "/v1/workflows/exports": {
+      "get": {
+        "summary": "Export AI-collected workflow records in canonical JSON or dynamic CSV for ERP/CRM import",
+        "responses": {
+          "200": {
+            "description": "JSON export bundle or CSV attachment"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/export": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConversationId"
+        }
+      ],
+      "get": {
+        "summary": "Export collected workflow data for a single conversation (JSON or CSV)",
+        "responses": {
+          "200": {
+            "description": "Export record"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/export/push": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConversationId"
+        }
+      ],
+      "post": {
+        "summary": "Queue a manual HMAC-SHA256 signed webhook delivery of collected workflow data to the company ERP/CRM",
+        "responses": {
+          "202": {
+            "description": "Delivery queued"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      }
+    },
+    "/v1/admin/export-destination": {
+      "get": {
+        "summary": "Get configured ERP/CRM webhook export destination and recent deliveries",
+        "responses": {
+          "200": {
+            "description": "Destination configuration and deliveries"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      },
+      "put": {
+        "summary": "Configure tenant ERP/CRM HTTPS webhook export destination (SSRF-validated)",
+        "responses": {
+          "200": {
+            "description": "Destination updated"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/admin/export-deliveries": {
+      "get": {
+        "summary": "List ERP/CRM webhook delivery log for the tenant",
+        "responses": {
+          "200": {
+            "description": "Delivery items"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/media": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConversationId"
+        }
+      ],
+      "get": {
+        "summary": "List attachments and malware scan statuses for a conversation",
+        "responses": {
+          "200": {
+            "description": "Attachments list"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      },
+      "post": {
+        "summary": "Ingest attachment through magic-byte MIME validation and fail-closed ClamAV scan (T10)",
+        "responses": {
+          "201": {
+            "description": "Clean attachment stored"
+          },
+          "202": {
+            "description": "Attachment quarantined or marked infected (unservable)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/media/{id}/signed-url": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "summary": "Issue a short-lived HMAC-signed download URL for a CLEAN attachment (denies quarantined/infected)",
+        "responses": {
+          "200": {
+            "description": "Short-lived signed download URL"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      }
+    },
+    "/v1/media/{id}/download": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "summary": "Download a verified CLEAN attachment using a short-lived HMAC-signed token",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Attachment binary stream with nosniff and no-store headers"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
     }
   },
   "components": {

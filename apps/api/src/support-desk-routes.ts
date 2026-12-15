@@ -6,7 +6,8 @@ import {
   type Locale,
   type PermissionAction,
   type Role,
-  type WorkflowFieldDefinition
+  type WorkflowFieldDefinition,
+  type WorkflowStageDefinition
 } from '@maia/domain';
 import type { AuthContext, IdentityService } from '@maia/identity';
 import {
@@ -297,11 +298,11 @@ export function registerSupportDeskRoutes(
       typeof body?.display_name !== 'string' ||
       body.display_name.trim().length < 2 ||
       typeof body?.password !== 'string' ||
-      body.password.length < 8 ||
+      body.password.length < 10 ||
       !body.role ||
       !VALID_ROLES.includes(body.role)
     ) {
-      throw new ValidationError('Valid email, display_name (>=2), password (>=8), and role are required');
+      throw new ValidationError('Valid email, display_name (>=2), password (>=10 characters), and role are required');
     }
 
     const user = await options.identity.createUser({
@@ -385,7 +386,11 @@ export function registerSupportDeskRoutes(
       name?: string;
       system_prompt?: string;
       fields?: WorkflowFieldDefinition[];
+      stages?: WorkflowStageDefinition[];
       completion_message?: string | null;
+      target_department?: string | null;
+      handoff_department?: string | null;
+      export_on_complete?: boolean;
     } | null;
 
     if (
@@ -421,6 +426,35 @@ export function registerSupportDeskRoutes(
       });
     }
 
+    const sanitizedStages: WorkflowStageDefinition[] = [];
+    if (Array.isArray(body.stages)) {
+      const seenStages = new Set<string>();
+      for (const s of body.stages) {
+        if (
+          !s ||
+          typeof s.key !== 'string' ||
+          !/^[a-z][a-z0-9_-]{1,40}$/.test(s.key.trim()) ||
+          seenStages.has(s.key.trim()) ||
+          typeof s.title !== 'string' ||
+          !s.title.trim() ||
+          typeof s.instructions !== 'string' ||
+          !s.instructions.trim()
+        ) {
+          throw new ValidationError('Each workflow stage requires unique key, title, and instructions');
+        }
+        const stageFields = Array.isArray(s.fields)
+          ? s.fields.filter((fk): fk is string => typeof fk === 'string' && seenKeys.has(fk))
+          : [];
+        seenStages.add(s.key.trim());
+        sanitizedStages.push({
+          key: s.key.trim(),
+          title: s.title.trim(),
+          instructions: s.instructions.trim(),
+          fields: stageFields
+        });
+      }
+    }
+
     const existing = workflowRepo.listDefinitions(ctx.tenantId);
     const sameNameMax = existing
       .filter((d) => d.name === body.name!.trim())
@@ -432,10 +466,20 @@ export function registerSupportDeskRoutes(
       version: sameNameMax + 1,
       systemPrompt: body.system_prompt.trim(),
       fields: sanitizedFields,
+      stages: sanitizedStages,
       completionMessage:
         typeof body.completion_message === 'string' && body.completion_message.trim()
           ? body.completion_message.trim()
-          : null
+          : null,
+      targetDepartment:
+        typeof body.target_department === 'string' && body.target_department.trim()
+          ? body.target_department.trim().toLowerCase()
+          : null,
+      handoffDepartment:
+        typeof body.handoff_department === 'string' && body.handoff_department.trim()
+          ? body.handoff_department.trim().toLowerCase()
+          : null,
+      exportOnComplete: body.export_on_complete !== false
     });
 
     auditRepo.append({
@@ -446,7 +490,13 @@ export function registerSupportDeskRoutes(
       resourceId: created.id,
       result: 'success',
       correlationId: request.correlationId,
-      metadata: { name: created.name, version: created.version, fieldCount: created.fields.length }
+      metadata: {
+        name: created.name,
+        version: created.version,
+        fieldCount: created.fields.length,
+        stageCount: created.stages.length,
+        targetDepartment: created.targetDepartment
+      }
     });
 
     return reply.status(201).send(created);

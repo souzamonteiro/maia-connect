@@ -7,6 +7,7 @@ import {
   RagRepository,
   TwilioRepository,
   WhatsAppRepository,
+  WorkflowExportRepository,
   WorkflowRepository,
   type SqliteDatabase
 } from '@maia/persistence';
@@ -29,6 +30,7 @@ export class PollingWorker {
   private readonly inboxOutbox: InboxOutboxRepository;
   private readonly conversations: ConversationRepository;
   private readonly workflows: WorkflowRepository;
+  private readonly workflowExports: WorkflowExportRepository;
   private readonly ragRepo: RagRepository;
   private readonly whatsappRepo: WhatsAppRepository;
   private readonly twilioRepo: TwilioRepository;
@@ -36,6 +38,8 @@ export class PollingWorker {
   private readonly transports: Map<TransportProvider, ChannelOutboundTransport>;
   private readonly llm: LlmAdapter | undefined;
   private readonly rag: RagRetriever | undefined;
+  private readonly exportHttp: typeof fetch;
+  private readonly allowInsecureExportWebhook: boolean;
   readonly workerId: string;
 
   constructor(
@@ -46,6 +50,8 @@ export class PollingWorker {
           llm?: LlmAdapter;
           rag?: RagRetriever;
           transports?: ChannelOutboundTransport[];
+          exportHttp?: typeof fetch;
+          allowInsecureExportWebhook?: boolean;
         }
       | string
   ) {
@@ -56,10 +62,15 @@ export class PollingWorker {
       this.workerId = options;
       this.llm = undefined;
       this.rag = undefined;
+      this.exportHttp = fetch;
+      this.allowInsecureExportWebhook = process.env.ALLOW_INSECURE_EXPORT_WEBHOOK === 'true';
     } else {
       this.workerId = options?.workerId ?? `worker-${randomUUID().slice(0, 8)}`;
       this.llm = options?.llm;
       this.rag = options?.rag;
+      this.exportHttp = options?.exportHttp ?? fetch;
+      this.allowInsecureExportWebhook =
+        options?.allowInsecureExportWebhook ?? process.env.ALLOW_INSECURE_EXPORT_WEBHOOK === 'true';
       for (const t of options?.transports ?? []) {
         this.transports.set(t.provider, t);
       }
@@ -71,6 +82,7 @@ export class PollingWorker {
     this.inboxOutbox = new InboxOutboxRepository(sqlite);
     this.conversations = new ConversationRepository(sqlite);
     this.workflows = new WorkflowRepository(sqlite);
+    this.workflowExports = new WorkflowExportRepository(sqlite);
     this.ragRepo = new RagRepository(sqlite);
     this.whatsappRepo = new WhatsAppRepository(sqlite);
     this.twilioRepo = new TwilioRepository(sqlite);
@@ -151,13 +163,21 @@ export class PollingWorker {
       if (completed) {
         const completionBody =
           wfDef?.completionMessage ?? DEFAULT_COMPLETION_MESSAGES['pt-BR'];
-        this.conversations.handoffBySystem({
+        const handedOff = this.conversations.handoffBySystem({
           tenantId: conv.tenantId,
           conversationId: conv.id,
           expectedEpoch: snapshotEpoch,
           reason: 'WORKFLOW_COMPLETED',
-          optionalReplyBody: completionBody
+          optionalReplyBody: completionBody,
+          ...(wfDef?.targetDepartment ? { department: wfDef.targetDepartment } : {})
         });
+        if (handedOff && wfDef?.exportOnComplete !== false) {
+          this.workflowExports.enqueueDelivery({
+            tenantId: conv.tenantId,
+            conversationId: conv.id,
+            eventType: 'workflow.completed'
+          });
+        }
       } else {
         const enqueued = this.conversations.enqueueBotReply({
           tenantId: conv.tenantId,
@@ -188,15 +208,24 @@ export class PollingWorker {
           nextState: 'HANDOFF'
         });
       }
-      this.conversations.handoffBySystem({
+      const handoffDept = wfDef?.handoffDepartment ?? wfDef?.targetDepartment ?? null;
+      const handedOff = this.conversations.handoffBySystem({
         tenantId: conv.tenantId,
         conversationId: conv.id,
         expectedEpoch: snapshotEpoch,
         reason: decision.reason,
+        ...(handoffDept ? { department: handoffDept } : {}),
         ...(decision.response?.answer
           ? { optionalReplyBody: decision.response.answer }
           : {})
       });
+      if (handedOff && wfDef && wfInst) {
+        this.workflowExports.enqueueDelivery({
+          tenantId: conv.tenantId,
+          conversationId: conv.id,
+          eventType: 'workflow.handoff'
+        });
+      }
     }
 
     return true;
@@ -330,6 +359,10 @@ export class PollingWorker {
         outboxDispatched = true;
       }
     }
+
+    await this.workflowExports.dispatchNextPending(this.exportHttp, {
+      allowInsecureHttp: this.allowInsecureExportWebhook
+    });
 
     return { inboxProcessed, botEvaluated, outboxDispatched };
   }

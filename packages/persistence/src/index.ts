@@ -1,5 +1,7 @@
 export * from './backup.js';
 export * from './database.js';
+export * from './exports.js';
+export * from './media.js';
 export * from './migrator.js';
 export * from './rag.js';
 export * from './repositories.js';
