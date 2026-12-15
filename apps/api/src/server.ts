@@ -1,4 +1,4 @@
-import { OllamaGateway } from '@maia/llm';
+import { MaiaChatGateway, OllamaGateway } from '@maia/llm';
 import { runMigrations, SqliteDatabase } from '@maia/persistence';
 import { MaiaRagClient } from '@maia/rag';
 import { resolveMetaWhatsAppConfig } from '@maia/whatsapp';
@@ -43,9 +43,17 @@ const copilotLlm =
         baseUrl: process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434',
         model: process.env.OLLAMA_MODEL ?? 'qwen2.5:3b',
         timeoutMs: Number(process.env.OLLAMA_TIMEOUT_MS ?? 45000),
-        maxTokens: Number(process.env.OLLAMA_MAX_TOKENS ?? 512)
+        maxTokens: Number(process.env.OLLAMA_MAX_TOKENS ?? 1024)
       })
-    : undefined;
+    : llmProvider === 'maia-chat'
+      ? new MaiaChatGateway({
+          baseUrl: process.env.MAIA_CHAT_BASE_URL ?? 'http://127.0.0.1:3080',
+          model: process.env.MAIA_CHAT_MODEL ?? process.env.OLLAMA_MODEL ?? 'qwen2.5:3b',
+          apiKey: process.env.MAIA_CHAT_API_KEY || null,
+          timeoutMs: Number(process.env.OLLAMA_TIMEOUT_MS ?? 45000),
+          maxTokens: Number(process.env.OLLAMA_MAX_TOKENS ?? 1024)
+        })
+      : undefined;
 
 const app = await buildApp({
   sqlite,

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ChannelOutboundTransport, RagEvidenceItem, TransportProvider } from '@maia/domain';
-import type { LlmDecision, LlmGenerateInput } from '@maia/llm';
+import { DEFAULT_COMPLETION_MESSAGES, type LlmDecision, type LlmGenerateInput } from '@maia/llm';
 import {
   ConversationRepository,
   InboxOutboxRepository,
@@ -150,8 +150,7 @@ export class PollingWorker {
 
       if (completed) {
         const completionBody =
-          wfDef?.completionMessage ??
-          'Obrigado! Recebemos todas as informações e estamos encaminhando seu atendimento para nossa equipe.';
+          wfDef?.completionMessage ?? DEFAULT_COMPLETION_MESSAGES['pt-BR'];
         this.conversations.handoffBySystem({
           tenantId: conv.tenantId,
           conversationId: conv.id,

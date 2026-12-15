@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Maia Connect Internal API",
-    "version": "0.1.0",
-    "description": "Implemented F1 HTTP endpoints, the simulator workflow prototype, and F2 WhatsApp webhook ingress. Includes Twilio Sandbox webhooks."
+    "version": "0.2.0",
+    "description": "Implemented F1–F4 HTTP endpoints: identity/sessions, conversations, Meta Cloud API & Twilio webhooks, Support Desk (queues, departments, internal notes, transfers, metrics, admin), authenticated realtime WebSocket (/v1/ws), and Maia RAG + Human Copilot."
   },
   "security": [
     {
@@ -70,6 +70,7 @@
                       "type": "string",
                       "enum": [
                         "simulator",
+                        "whatsapp_simulator",
                         "whatsapp",
                         "twilio"
                       ]
@@ -569,6 +570,269 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update workflow collected fields for the conversation",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "fields"
+                ],
+                "properties": {
+                  "fields": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "COLLECTING",
+                      "COMPLETED",
+                      "HANDOFF"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated workflow instance"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/notes": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConversationId"
+        }
+      ],
+      "get": {
+        "summary": "List internal staff notes (never sent to external WhatsApp channels)",
+        "responses": {
+          "200": {
+            "description": "List of internal notes"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add an internal staff note to the conversation",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Internal note created"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/transfer": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConversationId"
+        }
+      ],
+      "post": {
+        "summary": "Transfer conversation to another department and/or operator",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expected_epoch"
+                ],
+                "properties": {
+                  "expected_epoch": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "department_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "assigned_user_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Conversation transferred"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/reopen": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConversationId"
+        }
+      ],
+      "post": {
+        "summary": "Reopen a closed conversation into the human queue",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpectedEpoch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Conversation reopened"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/evidence": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConversationId"
+        }
+      ],
+      "get": {
+        "summary": "List grounded Maia RAG citation evidence attached to bot messages",
+        "responses": {
+          "200": {
+            "description": "Evidence list"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/suggest": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConversationId"
+        }
+      ],
+      "post": {
+        "summary": "Generate a human copilot draft suggestion using LLM + Maia RAG (never auto-sent)",
+        "responses": {
+          "200": {
+            "description": "Draft suggestion and verified evidence items"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
           }
         }
       }
@@ -1446,6 +1710,293 @@
           },
           "500": {
             "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/v1/auth/locale": {
+      "patch": {
+        "summary": "Update authenticated user UI locale preference (pt-BR or en)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "locale"
+                ],
+                "properties": {
+                  "locale": {
+                    "type": "string",
+                    "enum": [
+                      "pt-BR",
+                      "en"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Locale updated"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/ws": {
+      "get": {
+        "summary": "Authenticated tenant-scoped realtime WebSocket gateway (metadata notifications only; REST cursor reconciliation on reconnect)",
+        "responses": {
+          "101": {
+            "description": "Switching Protocols to WebSocket"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        }
+      }
+    },
+    "/v1/outbox": {
+      "get": {
+        "summary": "List tenant outbox delivery items and statuses",
+        "responses": {
+          "200": {
+            "description": "Outbox entries"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
+    "/v1/departments": {
+      "get": {
+        "summary": "List active departments and SLA targets for the tenant",
+        "responses": {
+          "200": {
+            "description": "Department list"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        }
+      }
+    },
+    "/v1/metrics": {
+      "get": {
+        "summary": "Get tenant operational metrics (queues, SLA, delivery, and automation summary)",
+        "responses": {
+          "200": {
+            "description": "Operational metrics"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
+    "/v1/workflows": {
+      "get": {
+        "summary": "List versioned workflow definitions for the tenant",
+        "responses": {
+          "200": {
+            "description": "Workflow definitions"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        }
+      }
+    },
+    "/v1/admin/departments": {
+      "post": {
+        "summary": "Create a department with SLA minutes (admin only)",
+        "responses": {
+          "201": {
+            "description": "Department created"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/admin/users": {
+      "get": {
+        "summary": "List tenant users and roles (admin/supervisor)",
+        "responses": {
+          "200": {
+            "description": "Users list"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a tenant user with role and department (admin only)",
+        "responses": {
+          "201": {
+            "description": "User created"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{userId}": {
+      "parameters": [
+        {
+          "name": "userId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "patch": {
+        "summary": "Update user role, department, or active status (admin only)",
+        "responses": {
+          "200": {
+            "description": "User updated"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/admin/workflows": {
+      "post": {
+        "summary": "Publish a new versioned generic workflow definition and system prompt (admin only)",
+        "responses": {
+          "201": {
+            "description": "Workflow version published"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/admin/rag": {
+      "get": {
+        "summary": "Get tenant Maia RAG configuration and live health/collections (admin only)",
+        "responses": {
+          "200": {
+            "description": "RAG config and status"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      },
+      "put": {
+        "summary": "Update tenant Maia RAG collection ACL binding and retrieval settings (admin only)",
+        "responses": {
+          "200": {
+            "description": "RAG config updated"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/admin/rag/collections": {
+      "post": {
+        "summary": "Create a new Maia RAG collection and bind it to the tenant (admin only)",
+        "responses": {
+          "201": {
+            "description": "Collection created"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          }
+        }
+      }
+    },
+    "/v1/admin/rag/documents": {
+      "post": {
+        "summary": "Ingest a knowledge document into the tenant-bound Maia RAG collection (admin only)",
+        "responses": {
+          "201": {
+            "description": "Document indexed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
           }
         }
       }

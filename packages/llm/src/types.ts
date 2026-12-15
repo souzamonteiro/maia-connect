@@ -1,4 +1,4 @@
-import type { RagEvidenceItem, WorkflowDefinition } from '@maia/domain';
+import type { Locale, RagEvidenceItem, WorkflowDefinition } from '@maia/domain';
 
 export interface QuoteFields {
   quantity: number | null;
@@ -35,6 +35,7 @@ export interface LlmGenerateInput {
   workflowDefinition?: WorkflowDefinition | null;
   collectedFields?: Record<string, string | number | null> | null;
   ragEvidence?: RagEvidenceItem[] | null;
+  customerLocale?: Locale;
 }
 
 export type LlmDecision =
@@ -44,6 +45,16 @@ export type LlmDecision =
 export interface OllamaConfig {
   baseUrl: string;
   model: string;
+  timeoutMs?: number;
+  maxTokens?: number;
+  circuitBreakerThreshold?: number;
+  circuitBreakerCooldownMs?: number;
+}
+
+export interface MaiaChatConfig {
+  baseUrl: string;
+  model: string;
+  apiKey?: string | null;
   timeoutMs?: number;
   maxTokens?: number;
   circuitBreakerThreshold?: number;

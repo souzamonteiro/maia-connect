@@ -1,7 +1,7 @@
 # Maia Connect — Project TODO & Phase Tracker
 
-> Local verification through F2 Meta Cloud API adapter/emulator, F3 Support Desk/WebSocket, and F4 Maia RAG/Copilot: `12` test files, `40/40` passing. The npm dependency audit reported zero vulnerabilities.
-> Current modes: **Self-contained SQLite (`node:sqlite`) + Meta Cloud API–compatible Simulator (`WHATSAPP_MODE=whatsapp_simulator`, default port `3210`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`) + Maia RAG (`127.0.0.1:4310`)**.
+> Local verification through F2 Meta Cloud API adapter/emulator, F3 Support Desk/WebSocket, F4 Maia RAG/Copilot/Maia Chat/Tools (T17), and F5 Native Linux `deploy/` + SQLite Backup/Restore Drill (T15): `14` test files, `46/46` passing. The npm dependency audit reported zero vulnerabilities.
+> Current modes: **Self-contained SQLite (`node:sqlite`) + Meta Cloud API–compatible Simulator (`WHATSAPP_MODE=whatsapp_simulator`, default port `3210`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`) or Maia Chat (`LLM_PROVIDER=maia-chat`) + Maia RAG (`127.0.0.1:4310`)**.
 
 ---
 
@@ -27,7 +27,7 @@
 - [x] `apps/worker`: SQLite polling worker with leases and `ChannelOutboundTransport` registry
 - [x] Unit & integration tests (`tests/unit/*`, `tests/integration/*`): T01, T03, T04, T06, T09 (SQLite), T11 (simulator lease recovery), T12, RBAC, append-only audit
 - [x] Document all implemented F1 `/v1` endpoints and the simulator workflow endpoint in OpenAPI
-- [ ] Add OpenAPI coverage for new F3 endpoints as they ship
+- [x] Add OpenAPI coverage for new F3 and F4 endpoints (`contracts/openapi-v1.json`, `39` paths)
 - [x] F1 review, PR #1 merged, and main CI passed. See `docs/10-TESTING.md`.
 - [x] Retain single-host SQLite and define SQLite-specific security and recovery controls (ADR 0004)
 
@@ -64,17 +64,17 @@
 - [x] Configurable per-tenant `workflow_definitions` & `workflow_instances` with multi-turn field memory and customizable `completion_message`
 - [x] Epoch-fenced bot replies and system handoff (`T04`, `T12`)
 - [x] Integrate **Maia RAG** (`packages/rag`) with per-tenant fail-closed collection ACL filtering, traceable citation `evidence_ids` (`message_evidence`), and Admin UI / CLI ingestion (`migration 0011`)
-- [ ] Localize customer-facing workflows and evaluate Maia Chat as an inference adapter
+- [x] Localize customer-facing workflows (`pt-BR` and `en` in `packages/llm/src/prompt.ts`) and implement `MaiaChatGateway` (`LLM_PROVIDER=maia-chat`, OpenAI-compatible `/v1/chat/completions` adapter)
 - [x] Human copilot draft suggestions (`POST /v1/conversations/:id/suggest` using AI + Maia RAG — never auto-sent without operator review/click)
-- [ ] Read-only tool allowlist & authorization framework + adversarial prompt-injection test suite (T17 — prompt-injection tool blocking & citation grounding verified; read-only ERP tools pending)
+- [x] Read-only tool allowlist & authorization framework (`ReadOnlyToolRegistry` in `packages/llm/src/tools.ts`) + adversarial prompt-injection test suite (`T17`, `tests/unit/prompt-injection-and-tools.test.ts`; ERP-specific read-only connectors pending Elton discovery)
 - [ ] Anonymized real-case evaluation dataset (label manufacturing pilot)
 
 ---
 
 ## F5 — Pilot & Operations
 - [ ] Verify WhatsApp Coexistence eligibility and app-echo behavior (`T14`)
-- [ ] Native Linux `deploy/` with unprivileged systemd services, persistent storage, secrets, and existing HTTPS ingress or Maia Edge
-- [ ] SQLite snapshot backup and full restore drill measuring RPO/RTO and data integrity (`T15`)
+- [x] Native Linux `deploy/` with unprivileged systemd services (`maia-connect-api.service`, `maia-connect-worker.service`), persistent storage, secrets template, and `deploy/install.sh --dry-run` (ready for existing HTTPS ingress / Maia Edge)
+- [x] SQLite online snapshot backup (`VACUUM INTO` + SHA-256 manifest) and full isolated restore drill measuring RTO, integrity/FKs, and in-flight `SENDING -> UNKNOWN` reconciliation (`T15`, `deploy/backup-sqlite.mjs`, `deploy/restore-sqlite.mjs`, `tests/integration/backup-restore-drill.test.ts`)
 - [ ] Load & 72h soak test (`100` simulated attendants, `10k` events, P95 `< 200 ms`, `T18`)
 - [ ] Operator training with simulator & failure scenarios
 - [ ] Final security review and Elton pilot sign-off

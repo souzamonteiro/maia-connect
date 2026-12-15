@@ -1,0 +1,25 @@
+[Unit]
+Description=Maia Connect HTTP API & Support Desk
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=maia
+Group=maia
+WorkingDirectory=/srv/maia/maia-connect
+EnvironmentFile=/etc/maia-connect/maia-connect.env
+ExecStart=/usr/bin/node /srv/maia/maia-connect/apps/api/dist/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/maia-connect
+UMask=0027
+MemoryMax=1G
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

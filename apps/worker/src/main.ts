@@ -1,5 +1,5 @@
 import type { ChannelOutboundTransport } from '@maia/domain';
-import { OllamaGateway } from '@maia/llm';
+import { MaiaChatGateway, OllamaGateway } from '@maia/llm';
 import { createLogger } from '@maia/observability';
 import { runMigrations, SqliteDatabase } from '@maia/persistence';
 import { MaiaRagClient } from '@maia/rag';
@@ -14,7 +14,10 @@ const llmProvider = process.env.LLM_PROVIDER ?? 'disabled';
 const ollamaBaseUrl = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
 const ollamaModel = process.env.OLLAMA_MODEL ?? 'qwen2.5:3b';
 const ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS ?? 45000);
-const ollamaMaxTokens = Number(process.env.OLLAMA_MAX_TOKENS ?? 512);
+const ollamaMaxTokens = Number(process.env.OLLAMA_MAX_TOKENS ?? 1024);
+const maiaChatBaseUrl = process.env.MAIA_CHAT_BASE_URL ?? 'http://127.0.0.1:3080';
+const maiaChatModel = process.env.MAIA_CHAT_MODEL ?? ollamaModel;
+const maiaChatApiKey = process.env.MAIA_CHAT_API_KEY ?? '';
 const ragBaseUrl = process.env.MAIA_RAG_BASE_URL ?? 'http://127.0.0.1:4310';
 const ragTimeoutMs = Number(process.env.MAIA_RAG_TIMEOUT_MS ?? 10000);
 const whatsappMode = process.env.WHATSAPP_MODE ?? 'simulator';
@@ -32,7 +35,15 @@ const llm =
         timeoutMs: ollamaTimeoutMs,
         maxTokens: ollamaMaxTokens
       })
-    : undefined;
+    : llmProvider === 'maia-chat'
+      ? new MaiaChatGateway({
+          baseUrl: maiaChatBaseUrl,
+          model: maiaChatModel,
+          apiKey: maiaChatApiKey || null,
+          timeoutMs: ollamaTimeoutMs,
+          maxTokens: ollamaMaxTokens
+        })
+      : undefined;
 
 const rag = ragBaseUrl.trim() ? new MaiaRagClient({ baseUrl: ragBaseUrl, timeoutMs: ragTimeoutMs }) : undefined;
 
@@ -59,7 +70,7 @@ logger.info(
     workerId: worker.workerId,
     whatsappMode,
     llmProvider,
-    ollamaModel: llmProvider === 'ollama' ? ollamaModel : null,
+    model: llm ? llm.getModel() : null,
     ragBaseUrl: rag ? ragBaseUrl : null,
     transports: transports.map((t) => t.provider)
   },
