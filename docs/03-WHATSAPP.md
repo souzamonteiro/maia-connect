@@ -29,7 +29,13 @@ The API exposes `GET/POST /webhooks/whatsapp` in `WHATSAPP_MODE=whatsapp`. Suppl
 
 Signed batches up to 1 MiB map to registered active routes. SQLite migration 0007 stores the receipt digest and unrouted count. The transaction also stores minimized text and status events in the inbox. Unsupported routed events are quarantined with minimized metadata. Unknown or inactive routes add to the receipt quarantine count without assigning a tenant. The API emits warning counts for new quarantines and responds only after commit. The digest preserves receipt identity without retaining the raw envelope.
 
-The simulator worker claims simulator items exclusively. WhatsApp inbox processing, delivery progression, customer-window enforcement, media, and outbound sending are pending. Keep this ingress in fixture or authorized staging use until those parts are complete.
+The simulator worker claims simulator items exclusively. Official Meta WhatsApp inbox processing, monotonic delivery progression, 24-hour UTC customer service window enforcement (with template fallback), bounded `429 Retry-After` retries, `UNKNOWN` handling on ambiguous timeouts, and outbound sending via `MetaWhatsAppAdapter` (`packages/whatsapp`) are implemented and covered by fixture/emulator integration tests (`tests/integration/whatsapp-cloud-api.test.ts`). Media download/ClamAV scanning and live certification against a real Meta test number remain pending.
+
+## Meta Cloud API–compatible simulator (`WHATSAPP_MODE=whatsapp_simulator`)
+
+When a live Meta Business Account / WABA is unavailable during development or demonstrations, `WHATSAPP_MODE=whatsapp_simulator` runs the real `GET/POST /webhooks/whatsapp` ingress (including `X-Hub-Signature-256` verification) and the real `MetaWhatsAppAdapter` against an in-process Graph API emulator (`/_emulator/graph/:version/:phoneNumberId/messages`). Operator-authenticated routes under `/v1/whatsapp-emulator/*` inject signed Meta webhook envelopes, inspect the simulated customer phone stream, simulate expired 24-hour service windows, and inject `429`, timeout (`UNKNOWN`), delivery failure, or out-of-order status callbacks. Emulator endpoints are strictly omitted in production `WHATSAPP_MODE=whatsapp`. Switching to a real Meta WABA requires only configuration (`WHATSAPP_MODE=whatsapp`, `WHATSAPP_GRAPH_BASE_URL=https://graph.facebook.com`, real credentials, and the tenant's `WABA_ID` and `phone_number_id`), followed by live test-number validation.
+
+Default API port is `3210` (avoiding collision with Maia Chat on `3080`). Set `TRUST_PROXY=10.77.0.1` (or the VPS proxy IP) when publishing behind Maia Edge.
 
 ## Twilio WhatsApp Sandbox
 

@@ -415,9 +415,10 @@ export class ConversationRepository {
     this.getById(tenantId, conversationId);
     const rows = this.sqlite.db
       .prepare(
-        `SELECT m.*, o.state AS send_state, o.delivery_status, o.delivery_failed, o.error_code AS send_error_code
+        `SELECT m.*, o.state AS send_state, o.delivery_status, o.delivery_failed,
+                COALESCE(o.delivery_error_code, o.error_code) AS send_error_code
          FROM messages AS m LEFT JOIN outbox AS o ON o.tenant_id = m.tenant_id AND o.message_id = m.id
-           AND o.provider = 'twilio'
+           AND o.provider IN ('twilio', 'whatsapp')
          WHERE m.tenant_id = ? AND m.conversation_id = ? AND m.seq > ?
          ORDER BY m.seq ASC LIMIT ?`
       )
@@ -512,6 +513,8 @@ export class ConversationRepository {
     userId: string;
     body: string;
     clientRequestId: string;
+    templateName?: string | null;
+    templateLanguage?: string | null;
   }): { message: Message; deduplicated: boolean } {
     return this.sqlite.withImmediateTransaction((db) => {
       const existingMsg = db
@@ -555,11 +558,15 @@ export class ConversationRepository {
       const nextSeq = conv.seq + 1;
       const messageId = randomUUID();
 
+      const templateName = params.templateName?.trim() || null;
+      const templateLanguage = templateName ? (params.templateLanguage?.trim() || 'pt_BR') : null;
+
       db.prepare(
         `INSERT INTO messages (
           id, tenant_id, conversation_id, seq, direction, actor, body,
-          provider_message_id, client_request_id, created_at, sender_user_id
-        ) VALUES (?, ?, ?, ?, 'outbound', 'human', ?, NULL, ?, ?, ?)`
+          provider_message_id, client_request_id, created_at, sender_user_id,
+          template_name, template_language
+        ) VALUES (?, ?, ?, ?, 'outbound', 'human', ?, NULL, ?, ?, ?, ?, ?)`
       ).run(
         messageId,
         params.tenantId,
@@ -568,7 +575,9 @@ export class ConversationRepository {
         params.body,
         params.clientRequestId,
         now,
-        params.userId
+        params.userId,
+        templateName,
+        templateLanguage
       );
 
       db.prepare(
@@ -587,7 +596,10 @@ export class ConversationRepository {
         messageId,
         conv.epoch,
         channelRow.provider,
-        JSON.stringify({ body: params.body }),
+        JSON.stringify({
+          body: params.body,
+          ...(templateName ? { templateName, templateLanguage } : {})
+        }),
         now,
         now,
         now
@@ -699,6 +711,7 @@ export class ConversationRepository {
       }
 
       const now = new Date().toISOString();
+      const nextEpoch = conv.epoch + 1;
       let nextSeq = conv.seq;
 
       if (params.optionalReplyBody && params.optionalReplyBody.trim().length > 0) {
@@ -725,7 +738,7 @@ export class ConversationRepository {
             params.tenantId,
             params.conversationId,
             messageId,
-            conv.epoch,
+            nextEpoch,
             channelRow.provider,
             JSON.stringify({ body: params.optionalReplyBody }),
             now,
@@ -739,7 +752,7 @@ export class ConversationRepository {
         `UPDATE conversations
          SET state = 'QUEUED', epoch = ?, seq = ?, updated_at = ?
          WHERE tenant_id = ? AND id = ?`
-      ).run(conv.epoch + 1, nextSeq, now, params.tenantId, params.conversationId);
+      ).run(nextEpoch, nextSeq, now, params.tenantId, params.conversationId);
 
       db.prepare(
         `INSERT INTO audit_logs (
@@ -1082,6 +1095,88 @@ export class WorkflowRepository {
       active: Boolean(row.active),
       createdAt: String(row.created_at)
     };
+  }
+
+  listDefinitions(tenantId: string): WorkflowDefinition[] {
+    const rows = this.sqlite.db
+      .prepare(
+        `SELECT * FROM workflow_definitions
+         WHERE tenant_id = ?
+         ORDER BY active DESC, version DESC, created_at DESC`
+      )
+      .all(tenantId) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      tenantId: String(row.tenant_id),
+      name: String(row.name),
+      version: Number(row.version),
+      systemPrompt: String(row.system_prompt),
+      fields: JSON.parse(String(row.fields_json)) as WorkflowFieldDefinition[],
+      completionMessage:
+        row.completion_message === null || row.completion_message === undefined
+          ? null
+          : String(row.completion_message),
+      active: Boolean(row.active),
+      createdAt: String(row.created_at)
+    }));
+  }
+
+  replaceFieldsByOperator(params: {
+    tenantId: string;
+    conversationId: string;
+    fields: Record<string, string | number | null>;
+    nextState?: 'COLLECTING' | 'COMPLETED' | 'HANDOFF';
+  }): WorkflowInstance {
+    const activeDef = this.getActiveDefinition(params.tenantId);
+    let inst = this.getInstanceByConversation(params.tenantId, params.conversationId);
+    if (!inst) {
+      if (!activeDef) {
+        throw new NotFoundError('No active workflow definition for tenant', 'WORKFLOW_NOT_FOUND');
+      }
+      inst = this.getOrCreateInstance(params.tenantId, params.conversationId, activeDef);
+    }
+
+    return this.sqlite.withImmediateTransaction((db) => {
+      const row = db
+        .prepare(`SELECT * FROM workflow_instances WHERE tenant_id = ? AND conversation_id = ?`)
+        .get(params.tenantId, params.conversationId) as Record<string, unknown> | undefined;
+      if (!row) {
+        throw new NotFoundError('Workflow instance not found', 'WORKFLOW_NOT_FOUND');
+      }
+      const current = mapWorkflowInstance(row);
+      const updatedFields: Record<string, string | number | null> = { ...current.fields };
+      for (const [k, v] of Object.entries(params.fields)) {
+        if (v === null || v === undefined || String(v).trim() === '') {
+          updatedFields[k] = null;
+        } else {
+          updatedFields[k] = typeof v === 'number' ? v : String(v).trim();
+        }
+      }
+
+      const now = new Date().toISOString();
+      const nextState = params.nextState ?? current.state;
+      const nextRevision = current.revision + 1;
+      db.prepare(
+        `UPDATE workflow_instances
+         SET fields_json = ?, state = ?, revision = ?, updated_at = ?
+         WHERE tenant_id = ? AND conversation_id = ?`
+      ).run(
+        JSON.stringify(updatedFields),
+        nextState,
+        nextRevision,
+        now,
+        params.tenantId,
+        params.conversationId
+      );
+
+      return {
+        ...current,
+        fields: updatedFields,
+        state: nextState,
+        revision: nextRevision,
+        updatedAt: now
+      };
+    });
   }
 
   getOrCreateInstance(

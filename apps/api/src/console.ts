@@ -35,8 +35,8 @@ export const CONSOLE_HTML = `<!doctype html>
             <button id="logout-btn" class="secondary" type="button">Sair</button>
           </div>
           <form id="sim-form" class="grid-form">
-            <label>Número do Canal <input name="channel_external_number" value="5511999990001" required /></label>
-            <label>ID Simulado do Cliente <input name="contact_value" value="cliente-001" required /></label>
+            <label><span id="channel-label">Número do Canal</span> <input id="channel-input" name="channel_external_number" value="5511999990001" required /></label>
+            <label><span id="contact-label">ID Simulado do Cliente</span> <input id="contact-input" name="contact_value" value="cliente-001" required /></label>
             <label>Nome do Cliente <input name="display_name" value="Maria Etiquetas" /></label>
             <label>Mensagem <textarea name="body" rows="2" required>Olá, gostaria de orçamento para 5000 etiquetas.</textarea></label>
             <button type="submit">Injetar Mensagem Simulada</button>
@@ -63,6 +63,7 @@ export const CONSOLE_HTML = `<!doctype html>
               <button data-action="release" type="button" class="secondary">Liberar</button>
               <button data-action="resume" type="button" class="secondary">Devolver p/ IA</button>
               <button data-action="close" type="button" class="danger">Fechar</button>
+              <button id="expire-window-btn" type="button" class="secondary hidden">Simular Janela &gt;24h</button>
             </div>
           </div>
           <p id="conv-meta" class="muted"></p>
@@ -73,6 +74,7 @@ export const CONSOLE_HTML = `<!doctype html>
           </form>
           <form id="msg-form" class="msg-form hidden" style="margin-top:8px">
             <input name="body" placeholder="Enviar como ATENDENTE humano..." required />
+            <input id="template-input" name="template_name" placeholder="Template (opcional fora 24h)" class="hidden" style="max-width:210px" />
             <button type="submit">Enviar como Atendente</button>
           </form>
         </div>
@@ -128,11 +130,21 @@ button.danger { background: #dc2626; color: #fff; }
 @media (max-width: 860px) { .workspace { grid-template-columns: 1fr; } }
 `;
 
-export const CONSOLE_JS = `const isSimulator = !document.body.hasAttribute('data-twilio');
-if (!isSimulator) {
+export const CONSOLE_JS = `const appMode = document.body.getAttribute('data-mode') || 'simulator';
+const isSimulator = appMode === 'simulator';
+const isWhatsAppSim = appMode === 'whatsapp_simulator';
+const canInjectInbound = isSimulator || isWhatsAppSim;
+
+if (!canInjectInbound) {
   document.getElementById('sim-form').classList.add('hidden');
-  document.getElementById('sim-outbox').classList.add('hidden');
-  document.querySelector('[data-action=resume]').classList.add('hidden');
+}
+if (isWhatsAppSim) {
+  document.getElementById('channel-label').textContent = 'Phone Number ID (Meta Cloud API)';
+  document.getElementById('channel-input').value = '200000000000001';
+  document.getElementById('contact-label').textContent = 'WhatsApp do Cliente (E.164)';
+  document.getElementById('contact-input').value = '+5511999990002';
+  document.getElementById('expire-window-btn').classList.remove('hidden');
+  document.getElementById('template-input').classList.remove('hidden');
 }
 let currentUser = null;
 let selectedConv = null;
@@ -170,7 +182,7 @@ async function refreshAll() {
   if (!currentUser) return;
   const [convs, outbox] = await Promise.all([
     api('/v1/conversations'),
-    isSimulator ? api('/v1/simulator/outbox') : Promise.resolve({ items: [] })
+    api('/v1/outbox').catch(() => ({ items: [] }))
   ]);
   const convList = document.getElementById('conv-list');
   convList.innerHTML = '';
@@ -210,7 +222,7 @@ async function selectConversation(c) {
   for (const btn of actionsEl.querySelectorAll('button[data-action]')) {
     btn.disabled = !allowed[btn.dataset.action];
   }
-  document.getElementById('sim-reply-form').classList.toggle('hidden', !isSimulator || c.state === 'CLOSED');
+  document.getElementById('sim-reply-form').classList.toggle('hidden', !canInjectInbound || c.state === 'CLOSED');
   document.getElementById('msg-form').classList.toggle('hidden', c.state !== 'HUMAN');
   await loadMessages(c);
 }
@@ -265,23 +277,50 @@ document.getElementById('sim-form').onsubmit = async (e) => {
   const fd = new FormData(e.target);
   const statusEl = document.getElementById('sim-status');
   try {
-    const res = await api('/v1/simulator/inbound', {
-      method: 'POST',
-      body: JSON.stringify({
-        event_key: 'ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-        channel_external_number: fd.get('channel_external_number'),
-        contact_identity: {
-          type: 'simulator_id',
-          value: fd.get('contact_value'),
-          display_name: fd.get('display_name') || undefined
-        },
-        body: fd.get('body')
-      })
-    });
-    statusEl.textContent = 'Evento injetado (' + res.inboxId.slice(0, 8) + '). Aguardando worker...';
+    if (isWhatsAppSim) {
+      const res = await api('/v1/whatsapp-emulator/inbound', {
+        method: 'POST',
+        body: JSON.stringify({
+          phone_number_id: fd.get('channel_external_number'),
+          from: fd.get('contact_value'),
+          contact_name: fd.get('display_name') || undefined,
+          body: fd.get('body')
+        })
+      });
+      statusEl.textContent = 'Webhook Meta assinado enviado (' + res.messageId.slice(0, 14) + '). Aguardando worker...';
+    } else {
+      const res = await api('/v1/simulator/inbound', {
+        method: 'POST',
+        body: JSON.stringify({
+          event_key: 'ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          channel_external_number: fd.get('channel_external_number'),
+          contact_identity: {
+            type: 'simulator_id',
+            value: fd.get('contact_value'),
+            display_name: fd.get('display_name') || undefined
+          },
+          body: fd.get('body')
+        })
+      });
+      statusEl.textContent = 'Evento injetado (' + res.inboxId.slice(0, 8) + '). Aguardando worker...';
+    }
     setTimeout(refreshAll, 350);
   } catch (err) {
     statusEl.textContent = err.message;
+  }
+};
+
+document.getElementById('expire-window-btn').onclick = async () => {
+  if (!selectedConv || !isWhatsAppSim) return;
+  try {
+    await api('/v1/whatsapp-emulator/conversations/' + selectedConv.id + '/expire-window', {
+      method: 'POST',
+      body: '{}'
+    });
+    await refreshAll();
+    alert('Janela de 24h simulada como expirada (>25h). Texto livre será bloqueado; use um template.');
+  } catch (err) {
+    alert(err.message);
   }
 };
 
@@ -308,7 +347,10 @@ document.getElementById('sim-reply-form').onsubmit = async (e) => {
   e.preventDefault();
   if (!selectedConv) return;
   const fd = new FormData(e.target);
-  await api('/v1/simulator/conversations/' + selectedConv.id + '/inbound', {
+  const path = isWhatsAppSim
+    ? '/v1/whatsapp-emulator/conversations/' + selectedConv.id + '/inbound'
+    : '/v1/simulator/conversations/' + selectedConv.id + '/inbound';
+  await api(path, {
     method: 'POST',
     body: JSON.stringify({ body: fd.get('body') })
   });
@@ -320,10 +362,16 @@ document.getElementById('msg-form').onsubmit = async (e) => {
   e.preventDefault();
   if (!selectedConv) return;
   const fd = new FormData(e.target);
+  const templateName = (fd.get('template_name') || '').toString().trim();
+  const payload = { body: fd.get('body') };
+  if (templateName) {
+    payload.template_name = templateName;
+    payload.template_language = 'pt_BR';
+  }
   await api('/v1/conversations/' + selectedConv.id + '/messages', {
     method: 'POST',
     headers: { 'idempotency-key': 'msg-' + Date.now() },
-    body: JSON.stringify({ body: fd.get('body') })
+    body: JSON.stringify(payload)
   });
   e.target.reset();
   setTimeout(refreshAll, 350);

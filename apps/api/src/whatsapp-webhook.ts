@@ -68,14 +68,33 @@ function normalizeEnvelope(envelope: unknown): WebhookEvent[] {
 
       const messages: unknown[] = Array.isArray(value.messages) ? value.messages : [];
       const statuses: unknown[] = Array.isArray(value.statuses) ? value.statuses : [];
+      const contactNames = new Map<string, string>();
+      if (Array.isArray(value.contacts)) {
+        for (const c of value.contacts as unknown[]) {
+          if (isObject(c) && digits(c.wa_id) && isObject(c.profile) && typeof c.profile.name === 'string') {
+            const trimmed = c.profile.name.trim();
+            if (trimmed.length > 0 && trimmed.length <= 128) {
+              contactNames.set(c.wa_id, trimmed);
+            }
+          }
+        }
+      }
       if (!messages.length && !statuses.length) unknownEvent(change);
       for (const item of messages) {
         if (isObject(item) && identifier(item.id) && digits(item.from) && digits(item.timestamp) &&
             item.type === 'text' && isObject(item.text) && typeof item.text.body === 'string') {
+          const contactName = contactNames.get(item.from);
           events.push({
             ...route,
             key: `message:${item.id}`,
-            payload: { kind: 'text', id: item.id, from: item.from, timestamp: item.timestamp, body: item.text.body }
+            payload: {
+              kind: 'text',
+              id: item.id,
+              from: item.from,
+              timestamp: item.timestamp,
+              body: item.text.body,
+              ...(contactName ? { contactName } : {})
+            }
           });
         } else {
           unknownEvent(item);
@@ -84,10 +103,23 @@ function normalizeEnvelope(envelope: unknown): WebhookEvent[] {
       for (const item of statuses) {
         if (isObject(item) && identifier(item.id) && digits(item.timestamp) &&
             typeof item.status === 'string' && ['sent', 'delivered', 'read', 'failed'].includes(item.status)) {
+          let errorCode: string | undefined;
+          if (Array.isArray(item.errors) && item.errors.length > 0 && isObject(item.errors[0])) {
+            const rawCode = item.errors[0].code;
+            if (typeof rawCode === 'number' || typeof rawCode === 'string') {
+              errorCode = `META_${String(rawCode)}`;
+            }
+          }
           events.push({
             ...route,
             key: `status:${item.id}:${item.status}:${item.timestamp}`,
-            payload: { kind: 'status', id: item.id, status: item.status, timestamp: item.timestamp }
+            payload: {
+              kind: 'status',
+              id: item.id,
+              status: item.status,
+              timestamp: item.timestamp,
+              ...(errorCode ? { errorCode } : {})
+            }
           });
         } else {
           unknownEvent(item);

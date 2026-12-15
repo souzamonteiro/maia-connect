@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { IdentityService } from '../packages/identity/dist/index.js';
 import {
   ChannelRepository,
+  DepartmentRepository,
   runMigrations,
   SqliteDatabase,
   TenantRepository,
@@ -14,6 +15,7 @@ runMigrations(sqlite);
 
 const tenants = new TenantRepository(sqlite);
 const channels = new ChannelRepository(sqlite);
+const departments = new DepartmentRepository(sqlite);
 const workflows = new WorkflowRepository(sqlite);
 const identity = new IdentityService(sqlite);
 
@@ -37,6 +39,18 @@ if (!existingChannel) {
     externalNumber: '5511999990001'
   });
 }
+
+const existingWaChannel = channels.findByTenantAndNumber(tenant.id, 'whatsapp', '200000000000001');
+if (!existingWaChannel) {
+  channels.create({
+    tenantId: tenant.id,
+    provider: 'whatsapp',
+    externalAccount: '100000000000001',
+    externalNumber: '200000000000001'
+  });
+}
+
+departments.ensureDefaults(tenant.id);
 
 if (!workflows.getActiveDefinition(tenant.id)) {
   workflows.createDefinition({
@@ -73,14 +87,17 @@ try {
   identity.addMembership({
     tenantId: tenant.id,
     userId: user.id,
-    role: 'supervisor'
+    role: 'admin',
+    department: 'comercial'
   });
   console.log(JSON.stringify({
     seeded: true,
     tenant_slug: 'piloto',
     email: 'atendente@piloto.local',
     password,
-    channel_external_number: '5511999990001'
+    channel_external_number: '5511999990001',
+    whatsapp_waba_id: '100000000000001',
+    whatsapp_phone_number_id: '200000000000001'
   }));
 } catch {
   console.log(JSON.stringify({

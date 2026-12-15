@@ -1,7 +1,7 @@
 # Maia Connect — Project TODO & Phase Tracker
 
-> Local verification through F2 webhook ingress and Twilio Sandbox fixtures: `8` test files, `23/23` passing. The npm dependency audit reported zero vulnerabilities.
-> Current mode: **Self-contained SQLite (`node:sqlite`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`)**.
+> Local verification through F2 Meta Cloud API adapter/emulator and F3 Support Desk/WebSocket: `11` test files, `36/36` passing. The npm dependency audit reported zero vulnerabilities.
+> Current modes: **Self-contained SQLite (`node:sqlite`) + Meta Cloud API–compatible Simulator (`WHATSAPP_MODE=whatsapp_simulator`, default port `3210`) + Local Simulator (`WHATSAPP_MODE=simulator`) + Local Ollama (`qwen2.5:3b`)**.
 
 ---
 
@@ -38,23 +38,23 @@
 - [x] Implement `GET/POST /webhooks/whatsapp` with raw-body HMAC SHA-256, SQLite batch persistence, and fixture tests (T01/T02 ingress)
 - [x] Add optional Twilio Sandbox signed text ingress, manual replies, and delivery callbacks with fixture tests
 - [ ] Validate the Twilio Sandbox end to end with an authorized test phone
-- [ ] Implement Meta WhatsApp inbox processing and `MetaWhatsAppAdapter` implementing `ChannelOutboundTransport`
+- [x] Implement Meta WhatsApp inbox processing and `MetaWhatsAppAdapter` implementing `ChannelOutboundTransport` (plus Meta Cloud API–compatible local emulator in `WHATSAPP_MODE=whatsapp_simulator` for development and demos)
 - [x] Quarantine unsupported and unrouted webhook events and emit structured warning counts
-- [ ] 24h UTC customer service window tracking & template-only enforcement outside window (T08)
+- [x] 24h UTC customer service window tracking & template-only enforcement outside window (T08 — verified with emulator/fixture tests)
 - [ ] Media pipeline: server-side download, real MIME/size validation, quarantine, ClamAV fail-closed scan, short-lived authorized URLs (T10)
-- [ ] Delivery status progression (`sent`, `delivered`, `read`, `failed`) without out-of-order regression (T07)
-- [ ] `UNKNOWN` reconciliation and transient retry with jitter + `429 Retry-After` (T06)
-- [ ] Official Meta test-number integration & contract tests (T01, T02, T06, T07, T08, T10)
+- [x] Delivery status progression (`sent`, `delivered`, `read`, `failed`) without out-of-order regression (T07 — verified with emulator/fixture tests)
+- [x] `UNKNOWN` reconciliation and transient retry with jitter + `429 Retry-After` (T06 — verified with emulator/fixture tests)
+- [ ] Official Meta test-number integration & contract tests (live WABA certification: T01, T02, T06, T07, T08, T10)
 
 ---
 
 ## F3 — Human Support Desk & Realtime
-- [ ] Full responsive frontend (`apps/web`): queues left, conversation center, customer/quote record right (`docs/07-UX.md`)
-- [ ] Localize the simulator and support desk in `pt-BR` and `en` (`docs/07-UX.md`)
-- [ ] Authenticated WebSocket gateway + REST cursor reconciliation on reconnect (T16)
-- [ ] Department/queue filtering, SLA indicators, supervisor reassignment, internal notes (never sent externally)
-- [ ] Admin console: users, departments, queues, channels, templates, business hours, policies, metrics
-- [ ] Concurrency, handoff/in-flight send, and cross-tenant WS/REST tests (T03, T05, T09, T16)
+- [x] Full responsive frontend (`apps/web`): queues left, conversation center, customer/quote record right (`docs/07-UX.md`) + slide-over WhatsApp Phone Simulator drawer in simulator modes
+- [x] Localize the simulator and support desk in `pt-BR` and `en` (`docs/07-UX.md`) with automated catalog parity tests
+- [x] Authenticated WebSocket gateway (`/v1/ws`) + REST cursor reconciliation on reconnect (T16)
+- [x] Department/queue filtering, SLA indicators, supervisor reassignment, internal notes (never sent externally)
+- [x] Admin console: users, departments/SLA, generic workflow/prompt editor, and operational metrics (`/v1/metrics`) *(business hours and template catalog management remain for F4/F5)*
+- [x] Concurrency, handoff/in-flight send, and cross-tenant WS/REST tests (T03, T05, T09, T16)
 
 ---
 

@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { NotFoundError, type OutboundDispatchRequest, type OutboundDispatchResult } from '@maia/domain';
+import {
+  initialConversationState,
+  NotFoundError,
+  type OutboundDispatchRequest,
+  type OutboundDispatchResult
+} from '@maia/domain';
 import type { SqliteDatabase } from './database.js';
 import { ChannelRepository, ContactRepository, InboxOutboxRepository, type InboxItem } from './repositories.js';
 
@@ -38,25 +43,25 @@ export class TwilioRepository {
     });
   }
 
-  process(item: InboxItem, worker: string): boolean {
+  process(item: InboxItem, worker: string): { processed: boolean; conversationId?: string } {
     return this.sqlite.withImmediateTransaction((db) => {
       const pending = db.prepare(
         `SELECT created_at FROM inbox WHERE id = ? AND tenant_id = ? AND provider = 'twilio'
          AND state = 'PROCESSING' AND lease_owner = ? AND attempts = ?`
       ).get(item.id, item.tenantId, worker, item.attempts) as { created_at: string } | undefined;
-      if (!pending) return false;
+      if (!pending) return { processed: false };
 
       const { channelId, from, body } = JSON.parse(item.payloadJson) as {
         channelId: string; from: string; body: string;
       };
       const route = db.prepare(
-        `SELECT 1 FROM channels JOIN tenants ON tenants.id = channels.tenant_id
+        `SELECT tenants.automation_enabled FROM channels JOIN tenants ON tenants.id = channels.tenant_id
          WHERE channels.tenant_id = ? AND channels.id = ? AND channels.transport = 'twilio'
            AND channels.external_account = ? AND channels.active = 1 AND tenants.status = 'active'`
-      ).get(item.tenantId, channelId, item.account);
+      ).get(item.tenantId, channelId, item.account) as { automation_enabled: number } | undefined;
       if (!route) {
         this.inbox.markInboxFailed(item.id, 'TWILIO_ROUTE_UNAVAILABLE', true);
-        return false;
+        return { processed: false };
       }
 
       const scope = `twilio:${channelId}`;
@@ -77,17 +82,18 @@ export class TwilioRepository {
            WHERE tenant_id = ? AND id = ?`
         ).run(seq, now, pending.created_at, pending.created_at, item.tenantId, id);
       } else {
+        const initialState = initialConversationState(Boolean(route.automation_enabled));
         db.prepare(
           `INSERT INTO conversations (id, tenant_id, channel_id, contact_id, state, seq, created_at, updated_at, last_customer_at)
-           VALUES (?, ?, ?, ?, 'QUEUED', 1, ?, ?, ?)`
-        ).run(id, item.tenantId, channelId, contact.id, now, now, pending.created_at);
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`
+        ).run(id, item.tenantId, channelId, contact.id, initialState, now, now, pending.created_at);
       }
       db.prepare(
         `INSERT INTO messages (id, tenant_id, conversation_id, seq, direction, actor, body, provider_message_id, created_at)
          VALUES (?, ?, ?, ?, 'inbound', 'customer', ?, ?, ?)`
       ).run(randomUUID(), item.tenantId, id, seq, body, item.eventKey, pending.created_at);
       this.inbox.markInboxProcessed(item.id, db);
-      return true;
+      return { processed: true, conversationId: id };
     });
   }
 
@@ -107,7 +113,8 @@ export class TwilioRepository {
        WHERE o.tenant_id = ? AND o.id = ? AND o.provider = 'twilio' AND o.state = 'SENDING'
          AND o.lease_owner = ? AND o.lease_until > ? AND o.expected_epoch = c.epoch
          AND ch.transport = 'twilio' AND ch.active = 1 AND t.status = 'active'
-         AND c.state = 'HUMAN' AND m.actor = 'human'`
+         AND ((m.actor = 'human' AND c.state = 'HUMAN')
+           OR (m.actor = 'bot' AND c.state IN ('BOT', 'QUEUED')))`
     ).get(request.tenantId, request.outboxId, request.leaseOwner, new Date().toISOString()) as SendTarget | undefined;
   }
 

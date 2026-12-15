@@ -1,5 +1,7 @@
 export type Role = 'attendant' | 'supervisor' | 'admin' | 'auditor';
 
+export type Locale = 'pt-BR' | 'en';
+
 export type ConversationState = 'BOT' | 'QUEUED' | 'HUMAN' | 'CLOSED';
 
 export type InboxState = 'PENDING' | 'PROCESSING' | 'PROCESSED' | 'QUARANTINED' | 'FAILED';
@@ -31,6 +33,14 @@ export type PermissionAction =
   | 'conversation:release'
   | 'conversation:resume_bot'
   | 'conversation:close'
+  | 'conversation:reopen'
+  | 'conversation:transfer'
+  | 'conversation:reassign'
+  | 'note:read'
+  | 'note:write'
+  | 'workflow:edit'
+  | 'workflow:manage'
+  | 'department:manage'
   | 'message:send_manual'
   | 'audit:read'
   | 'metrics:read'
@@ -108,6 +118,48 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export interface Department {
+  id: string;
+  tenantId: string;
+  slug: string;
+  name: string;
+  slaMinutes: number;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface InternalNote {
+  id: string;
+  tenantId: string;
+  conversationId: string;
+  authorUserId: string;
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface EnrichedConversation extends Conversation {
+  contactName: string | null;
+  contactIdentity: string | null;
+  assignedUserName: string | null;
+  channelProvider: Provider;
+  workflowState: WorkflowInstance['state'] | null;
+  lastMessagePreview: string | null;
+  windowOpen: boolean;
+  waitingSeconds: number;
+  slaMinutes: number;
+  slaBreached: boolean;
+}
+
+export interface TenantMetrics {
+  countsByState: Record<ConversationState, number>;
+  waitingCount: number;
+  breachedSlaCount: number;
+  avgWaitSeconds: number;
+  outboxByState: Record<OutboxState, number>;
+  deliveryFailedCount: number;
+}
+
 export interface Message {
   id: string;
   tenantId: string;
@@ -174,4 +226,46 @@ export interface WorkflowInstance {
   revision: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface Department {
+  id: string;
+  tenantId: string;
+  slug: string;
+  name: string;
+  slaMinutes: number;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface InternalNote {
+  id: string;
+  tenantId: string;
+  conversationId: string;
+  authorUserId: string;
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface EnrichedConversation extends Conversation {
+  contactName: string | null;
+  contactIdentity: string | null;
+  assignedUserName: string | null;
+  channelProvider: Provider;
+  workflowState: WorkflowInstance['state'] | null;
+  lastMessagePreview: string | null;
+  windowOpen: boolean;
+  waitingSeconds: number;
+  slaMinutes: number;
+  slaBreached: boolean;
+}
+
+export interface TenantMetrics {
+  countsByState: Record<ConversationState, number>;
+  waitingCount: number;
+  breachedSlaCount: number;
+  avgWaitSeconds: number;
+  outboxByState: Record<OutboxState, number>;
+  deliveryFailedCount: number;
 }

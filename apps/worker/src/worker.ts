@@ -4,8 +4,9 @@ import type { LlmDecision, LlmGenerateInput } from '@maia/llm';
 import {
   ConversationRepository,
   InboxOutboxRepository,
-  WorkflowRepository,
   TwilioRepository,
+  WhatsAppRepository,
+  WorkflowRepository,
   type SqliteDatabase
 } from '@maia/persistence';
 import { LocalSimulatorService } from '@maia/simulator';
@@ -18,6 +19,8 @@ export class PollingWorker {
   private readonly inboxOutbox: InboxOutboxRepository;
   private readonly conversations: ConversationRepository;
   private readonly workflows: WorkflowRepository;
+  private readonly whatsappRepo: WhatsAppRepository;
+  private readonly twilioRepo: TwilioRepository;
   private readonly simulator: LocalSimulatorService;
   private readonly transports: Map<TransportProvider, ChannelOutboundTransport>;
   private readonly llm: LlmAdapter | undefined;
@@ -53,6 +56,101 @@ export class PollingWorker {
     this.inboxOutbox = new InboxOutboxRepository(sqlite);
     this.conversations = new ConversationRepository(sqlite);
     this.workflows = new WorkflowRepository(sqlite);
+    this.whatsappRepo = new WhatsAppRepository(sqlite);
+    this.twilioRepo = new TwilioRepository(sqlite);
+  }
+
+  private async evaluateBotConversation(tenantId: string, conversationId: string): Promise<boolean> {
+    if (!this.llm) return false;
+
+    const conv = this.conversations.getById(tenantId, conversationId);
+    if (conv.state !== 'BOT') return false;
+
+    const snapshotEpoch = conv.epoch;
+    const messages = this.conversations.listMessages(conv.tenantId, conv.id, 0, 20);
+    const wfDef = this.workflows.getActiveDefinition(conv.tenantId);
+    const wfInst = wfDef
+      ? this.workflows.getOrCreateInstance(conv.tenantId, conv.id, wfDef)
+      : null;
+
+    const decision = await this.llm.generateReply({
+      conversationId: conv.id,
+      history: messages
+        .filter((m) => m.actor === 'customer' || m.actor === 'bot' || m.actor === 'human')
+        .map((m) => ({
+          role: m.actor as 'customer' | 'bot' | 'human',
+          body: m.body
+        })),
+      workflowDefinition: wfDef,
+      collectedFields: wfInst?.fields ?? null
+    });
+
+    if (decision.kind === 'reply') {
+      let completed = false;
+      if (wfDef && wfInst) {
+        const updated = this.workflows.mergeFields({
+          tenantId: conv.tenantId,
+          conversationId: conv.id,
+          extractedFields: decision.response.fields
+        });
+        if (updated) {
+          const requiredKeys = wfDef.fields.filter((f) => f.required).map((f) => f.key);
+          completed =
+            requiredKeys.length > 0 &&
+            requiredKeys.every(
+              (k) => updated.fields[k] !== null && updated.fields[k] !== undefined
+            );
+          if (completed) {
+            this.workflows.mergeFields({
+              tenantId: conv.tenantId,
+              conversationId: conv.id,
+              extractedFields: {},
+              nextState: 'COMPLETED'
+            });
+          }
+        }
+      }
+
+      if (completed) {
+        const completionBody =
+          wfDef?.completionMessage ??
+          'Obrigado! Recebemos todas as informações e estamos encaminhando seu atendimento para nossa equipe.';
+        this.conversations.handoffBySystem({
+          tenantId: conv.tenantId,
+          conversationId: conv.id,
+          expectedEpoch: snapshotEpoch,
+          reason: 'WORKFLOW_COMPLETED',
+          optionalReplyBody: completionBody
+        });
+      } else {
+        this.conversations.enqueueBotReply({
+          tenantId: conv.tenantId,
+          conversationId: conv.id,
+          expectedEpoch: snapshotEpoch,
+          body: decision.response.answer
+        });
+      }
+    } else {
+      if (wfDef && wfInst && decision.response?.fields) {
+        this.workflows.mergeFields({
+          tenantId: conv.tenantId,
+          conversationId: conv.id,
+          extractedFields: decision.response.fields,
+          nextState: 'HANDOFF'
+        });
+      }
+      this.conversations.handoffBySystem({
+        tenantId: conv.tenantId,
+        conversationId: conv.id,
+        expectedEpoch: snapshotEpoch,
+        reason: decision.reason,
+        ...(decision.response?.answer
+          ? { optionalReplyBody: decision.response.answer }
+          : {})
+      });
+    }
+
+    return true;
   }
 
   /** Synchronous tick for inbox normalization and outbox dispatch. */
@@ -80,6 +178,7 @@ export class PollingWorker {
       if (transport) {
         void transport.dispatch({
           outboxId: outboxItem.id,
+          leaseOwner: this.workerId,
           tenantId: outboxItem.tenantId,
           conversationId: outboxItem.conversationId,
           messageId: outboxItem.messageId,
@@ -104,9 +203,48 @@ export class PollingWorker {
     let botEvaluated = false;
     let outboxDispatched = false;
 
+    if (this.transports.has('whatsapp')) {
+      const waItem = this.inboxOutbox.claimNextInbox(this.workerId, 'whatsapp', 30);
+      if (waItem) {
+        try {
+          const result = this.whatsappRepo.processInboxItem(waItem, this.workerId);
+          if (result.kind === 'message') {
+            inboxProcessed = true;
+            if (await this.evaluateBotConversation(waItem.tenantId, result.conversationId)) {
+              botEvaluated = true;
+            }
+          } else if (result.kind === 'status') {
+            inboxProcessed = true;
+          }
+        } catch (err) {
+          this.inboxOutbox.markInboxFailed(
+            waItem.id,
+            err instanceof Error ? err.name : 'PROCESSING_ERROR',
+            true
+          );
+        }
+      }
+    }
+
     if (this.transports.has('twilio')) {
-      const twilio = this.inboxOutbox.claimNextInbox(this.workerId, 'twilio', 30);
-      if (twilio) inboxProcessed = new TwilioRepository(this.sqlite).process(twilio, this.workerId);
+      const twilioItem = this.inboxOutbox.claimNextInbox(this.workerId, 'twilio', 30);
+      if (twilioItem) {
+        try {
+          const res = this.twilioRepo.process(twilioItem, this.workerId);
+          if (res.processed) {
+            inboxProcessed = true;
+            if (res.conversationId && (await this.evaluateBotConversation(twilioItem.tenantId, res.conversationId))) {
+              botEvaluated = true;
+            }
+          }
+        } catch (err) {
+          this.inboxOutbox.markInboxFailed(
+            twilioItem.id,
+            err instanceof Error ? err.name : 'PROCESSING_ERROR',
+            true
+          );
+        }
+      }
     }
 
     const inboxItem = this.inboxOutbox.claimNextInbox(this.workerId, 'simulator');
@@ -114,95 +252,8 @@ export class PollingWorker {
       try {
         const result = this.simulator.processInboxItem(inboxItem);
         inboxProcessed = true;
-
-        if (this.llm) {
-          const conv = this.conversations.getById(inboxItem.tenantId, result.conversationId);
-          if (conv.state === 'BOT') {
-            botEvaluated = true;
-            const snapshotEpoch = conv.epoch;
-            const messages = this.conversations.listMessages(conv.tenantId, conv.id, 0, 20);
-            const wfDef = this.workflows.getActiveDefinition(conv.tenantId);
-            const wfInst = wfDef
-              ? this.workflows.getOrCreateInstance(conv.tenantId, conv.id, wfDef)
-              : null;
-
-            const decision = await this.llm.generateReply({
-              conversationId: conv.id,
-              history: messages
-                .filter((m) => m.actor === 'customer' || m.actor === 'bot' || m.actor === 'human')
-                .map((m) => ({
-                  role: m.actor as 'customer' | 'bot' | 'human',
-                  body: m.body
-                })),
-              workflowDefinition: wfDef,
-              collectedFields: wfInst?.fields ?? null
-            });
-
-            if (decision.kind === 'reply') {
-              let completed = false;
-              if (wfDef && wfInst) {
-                const updated = this.workflows.mergeFields({
-                  tenantId: conv.tenantId,
-                  conversationId: conv.id,
-                  extractedFields: decision.response.fields
-                });
-                if (updated) {
-                  const requiredKeys = wfDef.fields.filter((f) => f.required).map((f) => f.key);
-                  completed =
-                    requiredKeys.length > 0 &&
-                    requiredKeys.every(
-                      (k) => updated.fields[k] !== null && updated.fields[k] !== undefined
-                    );
-                  if (completed) {
-                    this.workflows.mergeFields({
-                      tenantId: conv.tenantId,
-                      conversationId: conv.id,
-                      extractedFields: {},
-                      nextState: 'COMPLETED'
-                    });
-                  }
-                }
-              }
-
-              if (completed) {
-                const completionBody =
-                  wfDef?.completionMessage ??
-                  'Obrigado! Recebemos todas as informações e estamos encaminhando seu atendimento para nossa equipe.';
-                this.conversations.handoffBySystem({
-                  tenantId: conv.tenantId,
-                  conversationId: conv.id,
-                  expectedEpoch: snapshotEpoch,
-                  reason: 'WORKFLOW_COMPLETED',
-                  optionalReplyBody: completionBody
-                });
-              } else {
-                this.conversations.enqueueBotReply({
-                  tenantId: conv.tenantId,
-                  conversationId: conv.id,
-                  expectedEpoch: snapshotEpoch,
-                  body: decision.response.answer
-                });
-              }
-            } else {
-              if (wfDef && wfInst && decision.response?.fields) {
-                this.workflows.mergeFields({
-                  tenantId: conv.tenantId,
-                  conversationId: conv.id,
-                  extractedFields: decision.response.fields,
-                  nextState: 'HANDOFF'
-                });
-              }
-              this.conversations.handoffBySystem({
-                tenantId: conv.tenantId,
-                conversationId: conv.id,
-                expectedEpoch: snapshotEpoch,
-                reason: decision.reason,
-                ...(decision.response?.answer
-                  ? { optionalReplyBody: decision.response.answer }
-                  : {})
-              });
-            }
-          }
+        if (await this.evaluateBotConversation(inboxItem.tenantId, result.conversationId)) {
+          botEvaluated = true;
         }
       } catch (err) {
         this.inboxOutbox.markInboxFailed(

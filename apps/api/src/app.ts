@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
+import websocket from '@fastify/websocket';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { createProblemDetails } from '@maia/contracts';
 import {
@@ -20,16 +22,30 @@ import {
   ChannelRepository,
   ConversationRepository,
   InboxOutboxRepository,
+  SupportDeskRepository,
   WorkflowRepository,
   type SqliteDatabase
 } from '@maia/persistence';
 import { LocalSimulatorService } from '@maia/simulator';
-import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_JS } from './console.js';
+
+const WEB_PUBLIC_DIR = new URL('../../web/public/', import.meta.url);
+const WEB_INDEX_HTML = readFileSync(new URL('index.html', WEB_PUBLIC_DIR), 'utf8');
+const WEB_STYLES_CSS = readFileSync(new URL('styles.css', WEB_PUBLIC_DIR), 'utf8');
+const WEB_APP_JS = readFileSync(new URL('app.js', WEB_PUBLIC_DIR), 'utf8');
+const WEB_I18N_JS = readFileSync(new URL('i18n.js', WEB_PUBLIC_DIR), 'utf8');
 
 import { registerWhatsAppWebhook, type WhatsAppWebhookCredentials } from './whatsapp-webhook.js';
 
 import { twilioConfig } from '@maia/twilio';
+import {
+  resolveMetaWhatsAppConfig,
+  type MetaCloudApiEmulator,
+  type MetaWhatsAppConfig
+} from '@maia/whatsapp';
+import { RealtimeHub } from './realtime.js';
+import { registerSupportDeskRoutes } from './support-desk-routes.js';
 import { registerTwilioWebhook } from './twilio-webhook.js';
+import { registerWhatsAppEmulatorRoutes } from './whatsapp-emulator-routes.js';
 
 export const SESSION_COOKIE_NAME = 'maia_session';
 
@@ -40,12 +56,17 @@ declare module 'fastify' {
   }
 }
 
+export type AppWhatsAppMode = 'simulator' | 'whatsapp' | 'whatsapp_simulator' | 'twilio';
+
 export interface BuildAppOptions {
   sqlite: SqliteDatabase;
-  whatsappMode?: 'simulator' | 'whatsapp' | 'twilio';
+  whatsappMode?: AppWhatsAppMode;
   twilio?: ReturnType<typeof twilioConfig>;
   cookieSecure?: boolean;
   whatsappWebhook?: WhatsAppWebhookCredentials;
+  metaWhatsApp?: MetaWhatsAppConfig;
+  metaEmulator?: MetaCloudApiEmulator;
+  trustProxy?: boolean | string;
   sessionTtlSeconds?: number;
 }
 
@@ -53,7 +74,7 @@ export async function buildApp(options: BuildAppOptions) {
   const logger = createLogger('maia-api');
   const app = Fastify({
     loggerInstance: logger,
-    trustProxy: false,
+    trustProxy: options.trustProxy ?? false,
     disableRequestLogging: true,
   });
 
@@ -64,13 +85,31 @@ export async function buildApp(options: BuildAppOptions) {
   const auditRepo = new AuditRepository(options.sqlite);
   const channelRepo = new ChannelRepository(options.sqlite);
   const convRepo = new ConversationRepository(options.sqlite);
+  const deskRepo = new SupportDeskRepository(options.sqlite);
   const inboxOutboxRepo = new InboxOutboxRepository(options.sqlite);
   const workflowRepo = new WorkflowRepository(options.sqlite);
   const simulator = new LocalSimulatorService(options.sqlite);
+  const realtime = new RealtimeHub(options.sqlite);
+  realtime.start();
+
+  app.addHook('onClose', async () => {
+    realtime.stop();
+  });
 
   await app.register(cookie);
-  await app.register(helmet, { contentSecurityPolicy: true });
-  await app.register(rateLimit, { max: 200, timeWindow: '1 minute' });
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        connectSrc: ["'self'", 'ws:', 'wss:'],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:']
+      }
+    }
+  });
+  await app.register(rateLimit, { max: 400, timeWindow: '1 minute' });
+  await app.register(websocket);
 
   app.addHook('onRequest', async (request) => {
     const headerVal = request.headers['x-correlation-id'];
@@ -197,15 +236,24 @@ export async function buildApp(options: BuildAppOptions) {
   // Health probes
   app.get('/health/live', async () => ({ status: 'ok' }));
 
-  if (whatsappMode !== 'whatsapp') {
-    const consoleHtml = whatsappMode === 'twilio'
-      ? CONSOLE_HTML.replace('<body>', '<body data-twilio>').replaceAll('SIMULADOR LOCAL (sem envio real)', 'TWILIO SANDBOX')
-        .replace('Console F1 (Simulador)', 'Twilio Sandbox').replace('Simulador Inbound', 'WhatsApp de teste')
-      : CONSOLE_HTML;
-    app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(consoleHtml));
-    app.get('/console.css', async (_request, reply) => reply.type('text/css; charset=utf-8').send(CONSOLE_CSS));
-    app.get('/console.js', async (_request, reply) => reply.type('application/javascript; charset=utf-8').send(CONSOLE_JS));
-  }
+  // Support Desk Web UI (apps/web/public) — available in all modes;
+  // simulated phone controls are automatically disabled in production whatsapp mode.
+  const modeBadge =
+    whatsappMode === 'twilio'
+      ? 'TWILIO SANDBOX'
+      : whatsappMode === 'whatsapp_simulator'
+        ? 'SIMULADOR WHATSAPP CLOUD API (sem envio real)'
+        : whatsappMode === 'whatsapp'
+          ? 'PRODUÇÃO OFICIAL'
+          : 'SIMULADOR LOCAL (sem envio real)';
+  const renderedHtml = WEB_INDEX_HTML
+    .replace('__APP_MODE__', whatsappMode)
+    .replace('__MODE_BADGE__', modeBadge);
+
+  app.get('/', async (_request, reply) => reply.type('text/html; charset=utf-8').send(renderedHtml));
+  app.get('/styles.css', async (_request, reply) => reply.type('text/css; charset=utf-8').send(WEB_STYLES_CSS));
+  app.get('/app.js', async (_request, reply) => reply.type('application/javascript; charset=utf-8').send(WEB_APP_JS));
+  app.get('/i18n.js', async (_request, reply) => reply.type('application/javascript; charset=utf-8').send(WEB_I18N_JS));
 
   app.get('/health/ready', async (_request, reply) => {
     let dbOk = false;
@@ -258,7 +306,8 @@ export async function buildApp(options: BuildAppOptions) {
       role: context.role,
       department: context.department,
       email: context.email,
-      display_name: context.displayName
+      display_name: context.displayName,
+      locale: context.locale
     };
   });
 
@@ -294,8 +343,31 @@ export async function buildApp(options: BuildAppOptions) {
       role: ctx.role,
       department: ctx.department,
       email: ctx.email,
-      display_name: ctx.displayName
+      display_name: ctx.displayName,
+      locale: ctx.locale
     };
+  });
+
+  // Authenticated WebSocket gateway (T16): tenant derived strictly from session cookie,
+  // never broadcasts raw message bodies, clients reconcile via REST cursor.
+  app.get('/v1/ws', { websocket: true }, (socket, request) => {
+    try {
+      const ctx = requireAuth(request, 'conversation:read');
+      const unsubscribe = realtime.subscribe(ctx.tenantId, {
+        socket,
+        userId: ctx.userId,
+        sessionId: ctx.sessionId
+      });
+      socket.on('close', unsubscribe);
+      socket.on('error', unsubscribe);
+    } catch (err) {
+      const code = err instanceof DomainError && err.statusCode === 403 ? 4403 : 4401;
+      try {
+        socket.close(code, 'Unauthorized');
+      } catch {
+        // ignore
+      }
+    }
   });
 
   // Channels
@@ -307,12 +379,31 @@ export async function buildApp(options: BuildAppOptions) {
   // Conversations
   app.get('/v1/conversations', async (request) => {
     const ctx = requireAuth(request, 'conversation:read');
-    const query = request.query as { state?: ConversationState; limit?: string };
+    const query = request.query as {
+      state?: ConversationState;
+      queue?: 'mine' | 'waiting' | 'bot' | 'closed' | 'all';
+      department?: string;
+      search?: string;
+      limit?: string;
+    };
     if (query.state !== undefined && !['BOT', 'QUEUED', 'HUMAN', 'CLOSED'].includes(query.state)) {
       throw new ValidationError('Invalid conversation state', 'INVALID_QUERY');
     }
+    if (query.queue !== undefined && !['mine', 'waiting', 'bot', 'closed', 'all'].includes(query.queue)) {
+      throw new ValidationError('Invalid queue filter', 'INVALID_QUERY');
+    }
     const limit = integerQuery(query.limit, 50, 1);
-    return { items: convRepo.listByTenant(ctx.tenantId, query.state, limit) };
+    return {
+      items: deskRepo.listEnrichedConversations({
+        tenantId: ctx.tenantId,
+        userId: ctx.userId,
+        ...(query.state ? { state: query.state } : {}),
+        ...(query.queue ? { queue: query.queue } : {}),
+        ...(query.department ? { department: query.department } : {}),
+        ...(query.search ? { search: query.search } : {}),
+        limit
+      })
+    };
   });
 
   app.get('/v1/conversations/:id/messages', async (request) => {
@@ -358,6 +449,7 @@ export async function buildApp(options: BuildAppOptions) {
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
       }, db);
+      realtime.publish(ctx.tenantId, { type: 'conversation.updated', conversationId: params.id, epoch: updated.epoch });
       return { statusCode: 200, body: updated };
     });
   });
@@ -388,6 +480,7 @@ export async function buildApp(options: BuildAppOptions) {
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
       }, db);
+      realtime.publish(ctx.tenantId, { type: 'conversation.updated', conversationId: params.id, epoch: updated.epoch });
       return { statusCode: 200, body: updated };
     });
   });
@@ -418,6 +511,7 @@ export async function buildApp(options: BuildAppOptions) {
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
       }, db);
+      realtime.publish(ctx.tenantId, { type: 'conversation.updated', conversationId: params.id, epoch: updated.epoch });
       return { statusCode: 200, body: updated };
     });
   });
@@ -448,6 +542,7 @@ export async function buildApp(options: BuildAppOptions) {
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
       }, db);
+      realtime.publish(ctx.tenantId, { type: 'conversation.updated', conversationId: params.id, epoch: updated.epoch });
       return { statusCode: 200, body: updated };
     });
   });
@@ -478,6 +573,7 @@ export async function buildApp(options: BuildAppOptions) {
         correlationId: request.correlationId,
         metadata: { epoch: updated.epoch }
       }, db);
+      realtime.publish(ctx.tenantId, { type: 'conversation.updated', conversationId: params.id, epoch: updated.epoch });
       return { statusCode: 200, body: updated };
     });
   });
@@ -486,18 +582,53 @@ export async function buildApp(options: BuildAppOptions) {
     const ctx = requireAuth(request, 'message:send_manual');
     const key = requireIdempotencyKey(request);
     const params = request.params as { id: string };
-    const body = request.body as { body?: string } | null;
+    const body = request.body as {
+      body?: string;
+      template_name?: string;
+      template_language?: string;
+    } | null;
     if (typeof body?.body !== 'string' || body.body.trim().length === 0) {
       throw new ValidationError('body is required');
+    }
+    if (body.template_name !== undefined && (typeof body.template_name !== 'string' || !/^[a-z0-9_]{1,128}$/.test(body.template_name))) {
+      throw new ValidationError('template_name must match lowercase alphanumeric/underscore pattern');
+    }
+    if (body.template_language !== undefined && (typeof body.template_language !== 'string' || !/^[a-z]{2}(_[A-Z]{2})?$/.test(body.template_language))) {
+      throw new ValidationError('template_language must be a valid locale code (e.g. pt_BR, en_US)');
     }
     const result = convRepo.sendManualMessage({
       tenantId: ctx.tenantId,
       conversationId: params.id,
       userId: ctx.userId,
       body: body.body,
-      clientRequestId: key
+      clientRequestId: key,
+      templateName: body.template_name ?? null,
+      templateLanguage: body.template_language ?? null
     });
+    if (!result.deduplicated) {
+      realtime.publish(ctx.tenantId, {
+        type: 'message.created',
+        conversationId: params.id,
+        seq: result.message.seq
+      });
+    }
     return reply.status(result.deduplicated ? 200 : 201).send(result);
+  });
+
+  app.get('/v1/outbox', async (request) => {
+    const ctx = requireAuth(request, 'conversation:read');
+    return { items: inboxOutboxRepo.listOutboxByTenant(ctx.tenantId) };
+  });
+
+  await app.register(async (scope) => {
+    registerSupportDeskRoutes(scope, {
+      sqlite: options.sqlite,
+      identity,
+      realtime,
+      requireAuth,
+      requireIdempotencyKey,
+      executeIdempotent
+    });
   });
 
   // Audit (auditor role only)
@@ -560,12 +691,35 @@ export async function buildApp(options: BuildAppOptions) {
   });
 
   if (whatsappMode === 'whatsapp') {
-    const credentials = options.whatsappWebhook;
+    const credentials = options.whatsappWebhook ?? (options.metaWhatsApp
+      ? { appSecret: options.metaWhatsApp.appSecret, verifyToken: options.metaWhatsApp.verifyToken }
+      : undefined);
     if (!credentials?.appSecret.trim() || !credentials.verifyToken.trim()) {
       throw new Error('WhatsApp webhook credentials are required in whatsapp mode');
     }
     await app.register(async (scope) => {
       registerWhatsAppWebhook(scope, options.sqlite, credentials);
+    });
+  }
+
+  if (whatsappMode === 'whatsapp_simulator') {
+    const metaConfig = options.metaWhatsApp ?? resolveMetaWhatsAppConfig(process.env, {
+      simulatorMode: true,
+      defaultLocalOrigin: 'http://127.0.0.1:3210'
+    });
+    await app.register(async (scope) => {
+      registerWhatsAppWebhook(scope, options.sqlite, {
+        appSecret: metaConfig.appSecret,
+        verifyToken: metaConfig.verifyToken
+      });
+    });
+    await app.register(async (scope) => {
+      registerWhatsAppEmulatorRoutes(scope, {
+        sqlite: options.sqlite,
+        config: metaConfig,
+        requireAuth,
+        ...(options.metaEmulator ? { emulator: options.metaEmulator } : {})
+      });
     });
   }
 

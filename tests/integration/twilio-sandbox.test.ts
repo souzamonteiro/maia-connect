@@ -2,9 +2,10 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChannelRepository, ConversationRepository, runMigrations, SqliteDatabase, TenantRepository } from '@maia/persistence';
 import { IdentityService } from '@maia/identity';
+import { validateAndEvaluateAiOutput } from '@maia/llm';
 import { inboundPath, statusPath, TwilioSandboxTransport } from '@maia/twilio';
 import { buildApp } from '../../apps/api/src/app.js';
-import { PollingWorker } from '../../apps/worker/src/worker.js';
+import { PollingWorker, type LlmAdapter } from '../../apps/worker/src/worker.js';
 
 describe('Twilio WhatsApp Sandbox', () => {
   const config = {
@@ -170,5 +171,49 @@ describe('Twilio WhatsApp Sandbox', () => {
       AccountSid: config.accountSid, From: to, To: from, MessageSid: outboundSid, MessageStatus: 'delivered'
     })).statusCode).toBe(204);
     expect(repo.listMessages(tenantId, claimed.id).at(-1)?.delivery).toMatchObject({ state: 'ACCEPTED', status: 'delivered' });
+  });
+
+  it('starts in BOT state and dispatches LLM replies when tenant automation is enabled', async () => {
+    sqlite.db.prepare('UPDATE tenants SET automation_enabled = 1 WHERE id = ?').run(tenantId);
+    expect((await deliver(inboundPath, form)).statusCode).toBe(200);
+    const http = setupHttp(new Date(Date.now() - 60_000));
+    const mockLlm: LlmAdapter = {
+      async generateReply() {
+        return validateAndEvaluateAiOutput(
+          JSON.stringify({
+            intent: 'greet',
+            answer: 'Olá! Como posso ajudar no seu orçamento?',
+            evidence_ids: [],
+            fields: {
+              quantity: null,
+              dimensions: null,
+              application: null,
+              temperature: null,
+              finish: null,
+              artwork: null,
+              desired_deadline: null
+            },
+            handoff_reason: null
+          })
+        );
+      }
+    };
+    const worker = new PollingWorker(sqlite, {
+      llm: mockLlm,
+      transports: [new TwilioSandboxTransport(sqlite, config, http)]
+    });
+    const tick = await worker.tickAsync();
+    expect(tick).toMatchObject({ inboxProcessed: true, botEvaluated: true, outboxDispatched: true });
+
+    const repo = new ConversationRepository(sqlite);
+    const conv = repo.listByTenant(tenantId)[0]!;
+    expect(conv.state).toBe('BOT');
+    const lastMsg = repo.listMessages(tenantId, conv.id).at(-1)!;
+    expect(lastMsg).toMatchObject({
+      actor: 'bot',
+      body: 'Olá! Como posso ajudar no seu orçamento?',
+      providerMessageId: outboundSid,
+      delivery: { state: 'ACCEPTED', status: 'queued' }
+    });
   });
 });

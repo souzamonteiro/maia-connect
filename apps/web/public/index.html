@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Maia Connect</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-mode="__APP_MODE__">
+  <header class="topbar">
+    <div class="brand-group">
+      <span class="brand-logo">Maia Connect</span>
+      <span id="mode-badge" class="mode-badge">__MODE_BADGE__</span>
+      <nav id="main-nav" class="nav-tabs hidden" aria-label="Main navigation">
+        <button class="nav-tab active" data-view="desk" data-i18n="navDesk" type="button">Atendimento</button>
+        <button class="nav-tab" data-view="metrics" data-i18n="navMetrics" type="button">Métricas</button>
+        <button class="nav-tab" data-view="admin" data-i18n="navAdmin" type="button">Administração</button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <span id="ws-pill" class="ws-pill hidden" aria-live="polite">
+        <span class="dot"></span>
+        <span id="ws-pill-text">Offline</span>
+      </span>
+      <button id="toggle-phone-btn" class="btn btn-wa btn-sm hidden" type="button">
+        <span>📱</span>
+        <span data-i18n="openPhoneSim">Celular WhatsApp</span>
+      </button>
+      <select id="locale-select" class="locale-select" aria-label="Language">
+        <option value="pt-BR">Português (BR)</option>
+        <option value="en">English</option>
+      </select>
+      <span id="user-chip" class="user-chip" data-i18n="notAuthenticated">Não autenticado</span>
+      <button id="logout-btn" class="btn btn-outline btn-sm hidden" data-i18n="signOut" type="button">Sair</button>
+    </div>
+  </header>
+
+  <!-- LOGIN VIEW -->
+  <section id="login-view" class="login-wrap">
+    <div class="login-card">
+      <h1 data-i18n="loginTitle">Entrar na Central</h1>
+      <p class="muted" data-i18n="loginSubtitle">Acesse o workspace do seu tenant com suas credenciais.</p>
+      <form id="login-form" class="form-stack">
+        <label class="field">
+          <span data-i18n="tenantSlug">Tenant</span>
+          <input name="tenant_slug" value="piloto" required autocomplete="organization" />
+        </label>
+        <label class="field">
+          <span data-i18n="email">E-mail</span>
+          <input name="email" type="email" value="atendente@piloto.local" required autocomplete="username" />
+        </label>
+        <label class="field">
+          <span data-i18n="password">Senha</span>
+          <input name="password" type="password" required autocomplete="current-password" />
+        </label>
+        <button class="btn" type="submit" data-i18n="signIn">Entrar</button>
+      </form>
+      <p id="login-error" class="error-text" role="alert"></p>
+    </div>
+  </section>
+
+  <!-- SUPPORT DESK 3-COLUMN VIEW -->
+  <main id="desk-view" class="desk-layout hidden">
+    <!-- LEFT: QUEUES -->
+    <aside class="pane left-pane" aria-label="Conversation queues">
+      <div class="pane-header">
+        <div id="queue-pills" class="pill-row">
+          <button class="pill active" data-queue="all" data-i18n="queueAll" type="button">Todas</button>
+          <button class="pill" data-queue="mine" data-i18n="queueMine" type="button">Minhas</button>
+          <button class="pill" data-queue="waiting" data-i18n="queueWaiting" type="button">Aguardando</button>
+          <button class="pill" data-queue="bot" data-i18n="queueBot" type="button">Com IA</button>
+          <button class="pill" data-queue="closed" data-i18n="queueClosed" type="button">Fechadas</button>
+        </div>
+        <div class="filter-row">
+          <select id="dept-filter" aria-label="Department filter"></select>
+          <button id="refresh-btn" class="btn btn-secondary btn-sm" data-i18n="refresh" type="button">Atualizar</button>
+        </div>
+        <div class="filter-row">
+          <input id="search-input" type="search" data-i18n-placeholder="searchPlaceholder" placeholder="Buscar cliente, telefone ou ID..." />
+        </div>
+      </div>
+      <div class="pane-scroll">
+        <ul id="conv-list" class="conv-list"></ul>
+        <p id="conv-empty" class="muted hidden" data-i18n="emptyConversations"></p>
+      </div>
+    </aside>
+
+    <!-- CENTER: ACTIVE CONVERSATION -->
+    <section class="pane chat-pane" aria-label="Conversation thread">
+      <div id="chat-header" class="chat-header">
+        <div class="chat-title-wrap">
+          <h2 id="chat-title" data-i18n="selectConversation">Selecione uma conversa na lista à esquerda</h2>
+          <div id="chat-meta" class="chat-meta"></div>
+        </div>
+        <div id="chat-actions" class="chat-actions hidden">
+          <button class="btn btn-sm" data-action="claim" data-i18n="actionClaim" type="button">Assumir</button>
+          <button class="btn btn-secondary btn-sm" data-action="handoff" data-i18n="actionHandoff" type="button">Enviar p/ Fila</button>
+          <button class="btn btn-secondary btn-sm" data-action="release" data-i18n="actionRelease" type="button">Liberar</button>
+          <button class="btn btn-secondary btn-sm" data-action="resume" data-i18n="actionResume" type="button">Devolver p/ IA</button>
+          <button class="btn btn-secondary btn-sm" data-action="reopen" data-i18n="actionReopen" type="button">Reabrir</button>
+          <button class="btn btn-danger btn-sm" data-action="close" data-i18n="actionClose" type="button">Fechar</button>
+        </div>
+      </div>
+
+      <div id="window-banner" class="banner warn hidden" data-i18n="windowExpiredBanner"></div>
+      <div id="unknown-banner" class="banner danger hidden" data-i18n="unknownDeliveryBanner"></div>
+
+      <div id="chat-messages" class="chat-messages">
+        <div class="empty-state">
+          <p data-i18n="selectConversation">Selecione uma conversa na lista à esquerda</p>
+          <p class="muted" data-i18n="selectConversationHint"></p>
+        </div>
+      </div>
+
+      <div id="composer-box" class="composer hidden">
+        <div class="composer-tabs">
+          <button id="tab-reply" class="composer-tab active" data-i18n="tabReplyCustomer" type="button">Responder ao Cliente (WhatsApp)</button>
+          <button id="tab-note" class="composer-tab note-tab" data-i18n="tabInternalNote" type="button">Nota Interna (Equipe)</button>
+        </div>
+
+        <form id="reply-form" class="composer-form">
+          <div id="template-row" class="filter-row hidden">
+            <input id="template-name-input" name="template_name" data-i18n-placeholder="templatePlaceholder" placeholder="Template aprovado (ex: retomada_atendimento)" />
+          </div>
+          <div class="composer-row">
+            <textarea id="reply-input" name="body" rows="2" data-i18n-placeholder="replyPlaceholder" placeholder="Digite sua resposta para o cliente..." required></textarea>
+            <button id="reply-submit-btn" class="btn" type="submit" data-i18n="sendReply">Enviar ao Cliente</button>
+          </div>
+          <p id="reply-disabled-hint" class="composer-hint hidden" data-i18n="replyDisabledHint"></p>
+        </form>
+
+        <form id="note-form" class="composer-form hidden">
+          <div class="note-warning" data-i18n="noteBanner"></div>
+          <div class="composer-row">
+            <textarea id="note-input" name="body" rows="2" data-i18n-placeholder="notePlaceholder" placeholder="Registrar observação interna..." required></textarea>
+            <button class="btn btn-amber" type="submit" data-i18n="saveNote">Salvar Nota Interna</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- RIGHT: CUSTOMER RECORD, TRANSFER & INTERNAL NOTES -->
+    <aside class="pane right-pane" aria-label="Customer record and notes">
+      <div class="pane-scroll">
+        <div id="contact-summary-card" class="panel-section hidden">
+          <h3 data-i18n="contactPhone">Contato</h3>
+          <div id="contact-kv" class="kv-grid"></div>
+        </div>
+
+        <div id="transfer-card" class="panel-section hidden">
+          <h3 data-i18n="transferTitle">Transferir / Encaminhar</h3>
+          <form id="transfer-form" class="form-stack">
+            <label class="field">
+              <span data-i18n="transferDeptLabel">Departamento destino</span>
+              <select id="transfer-dept-select" name="department"></select>
+            </label>
+            <label class="field">
+              <span data-i18n="transferOperatorLabel">Atribuir para atendente (opcional)</span>
+              <select id="transfer-user-select" name="assign_user_id"></select>
+            </label>
+            <button class="btn btn-secondary btn-sm" type="submit" data-i18n="transferSubmit">Aplicar Transferência</button>
+          </form>
+        </div>
+
+        <div id="workflow-card" class="panel-section hidden">
+          <h3 data-i18n="recordTitle">Ficha do Cliente & Pedido</h3>
+          <p class="muted" style="font-size:12px;margin:0 0 10px" data-i18n="recordSubtitle"></p>
+          <form id="workflow-edit-form" class="form-stack"></form>
+          <p id="workflow-save-msg" class="success-text"></p>
+        </div>
+
+        <div id="notes-card" class="panel-section hidden">
+          <h3 data-i18n="notesTitle">Notas Internas da Equipe</h3>
+          <div id="notes-list"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- METRICS VIEW -->
+  <section id="metrics-view" class="page-wrap hidden">
+    <h1 data-i18n="metricsTitle" style="margin-top:0">Métricas Operacionais do Tenant</h1>
+    <div id="metrics-grid" class="kpi-grid"></div>
+  </section>
+
+  <!-- ADMIN VIEW -->
+  <section id="admin-view" class="page-wrap hidden">
+    <div class="admin-grid">
+      <div class="admin-card">
+        <h2 data-i18n="adminUsersTitle">Equipe & Atendentes</h2>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th data-i18n="adminDisplayName">Nome</th>
+              <th data-i18n="email">E-mail</th>
+              <th data-i18n="adminRole">Papel</th>
+              <th data-i18n="adminDepartment">Depto</th>
+              <th data-i18n="adminStatus">Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="admin-users-tbody"></tbody>
+        </table>
+        <form id="admin-user-form" class="form-stack">
+          <strong data-i18n="adminCreateUser">Adicionar Membro</strong>
+          <label class="field"><span data-i18n="adminDisplayName">Nome</span><input name="display_name" required /></label>
+          <label class="field"><span data-i18n="email">E-mail</span><input name="email" type="email" required /></label>
+          <label class="field"><span data-i18n="password">Senha</span><input name="password" type="password" minlength="8" required /></label>
+          <div class="filter-row">
+            <select name="role" required>
+              <option value="attendant">attendant</option>
+              <option value="supervisor">supervisor</option>
+              <option value="admin">admin</option>
+              <option value="auditor">auditor</option>
+            </select>
+            <select id="admin-user-dept" name="department"></select>
+          </div>
+          <button class="btn btn-sm" type="submit" data-i18n="adminCreateUser">Adicionar Membro</button>
+          <p id="admin-user-msg" class="error-text"></p>
+        </form>
+      </div>
+
+      <div class="admin-card">
+        <h2 data-i18n="adminDeptsTitle">Departamentos & SLA</h2>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Slug</th>
+              <th data-i18n="adminDeptName">Nome</th>
+              <th data-i18n="adminDeptSla">SLA (min)</th>
+            </tr>
+          </thead>
+          <tbody id="admin-depts-tbody"></tbody>
+        </table>
+        <form id="admin-dept-form" class="form-stack">
+          <strong data-i18n="adminCreateDept">Criar Departamento</strong>
+          <label class="field"><span data-i18n="adminDeptSlug">Slug</span><input name="slug" placeholder="financeiro" required /></label>
+          <label class="field"><span data-i18n="adminDeptName">Nome</span><input name="name" placeholder="Financeiro" required /></label>
+          <label class="field"><span data-i18n="adminDeptSla">SLA (min)</span><input name="sla_minutes" type="number" min="1" max="10080" value="15" required /></label>
+          <button class="btn btn-sm" type="submit" data-i18n="adminCreateDept">Criar Departamento</button>
+          <p id="admin-dept-msg" class="error-text"></p>
+        </form>
+      </div>
+
+      <div class="admin-card full">
+        <h2 data-i18n="adminWorkflowTitle">Agente IA & Workflow Genérico</h2>
+        <p class="muted" style="font-size:13px;margin:0 0 12px" data-i18n="adminWorkflowSubtitle"></p>
+        <form id="admin-workflow-form" class="form-stack">
+          <label class="field">
+            <span data-i18n="adminWorkflowName">Nome do Workflow</span>
+            <input id="wf-name-input" name="name" required />
+          </label>
+          <label class="field">
+            <span data-i18n="adminWorkflowPrompt">Prompt do Sistema (Regras da IA)</span>
+            <textarea id="wf-prompt-input" name="system_prompt" rows="5" required></textarea>
+          </label>
+          <label class="field">
+            <span data-i18n="adminWorkflowCompletion">Mensagem ao Concluir Coleta</span>
+            <textarea id="wf-completion-input" name="completion_message" rows="2"></textarea>
+          </label>
+          <label class="field">
+            <span data-i18n="adminWorkflowFields">Campos da Ficha (JSON)</span>
+            <textarea id="wf-fields-input" name="fields_json" rows="7" style="font-family:monospace;font-size:12px" required></textarea>
+          </label>
+          <div>
+            <button class="btn" type="submit" data-i18n="adminWorkflowSave">Publicar Nova Versão do Workflow</button>
+          </div>
+          <p id="admin-wf-msg" class="success-text"></p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- SIMULATED WHATSAPP PHONE DRAWER (only in simulator / whatsapp_simulator modes) -->
+  <aside id="phone-drawer" class="phone-drawer hidden" aria-label="Simulated WhatsApp Phone">
+    <div class="phone-top">
+      <div>
+        <h2 data-i18n="phoneTitle">Celular WhatsApp Simulado</h2>
+        <small data-i18n="phoneSubtitle"></small>
+      </div>
+      <button id="close-phone-btn" class="btn btn-outline btn-sm" data-i18n="close" type="button">Fechar</button>
+    </div>
+
+    <div class="phone-controls">
+      <label>
+        <span data-i18n="phoneCustomerPhone">Número E.164</span>
+        <input id="phone-from-input" value="+5511999990002" />
+      </label>
+      <label>
+        <span data-i18n="phoneCustomerName">Nome do cliente</span>
+        <input id="phone-name-input" value="Maria Etiquetas" />
+      </label>
+      <label id="phone-fault-wrap" class="span2">
+        <span data-i18n="phoneFaultLabel">Simular cenário da API Meta</span>
+        <select id="phone-fault-select">
+          <option value="normal" data-i18n="phoneFaultNormal">Normal (entregue)</option>
+          <option value="rate_limit_429" data-i18n="phoneFault429">Rate limit (429 Retry-After)</option>
+          <option value="timeout_unknown" data-i18n="phoneFaultTimeout">Timeout ambíguo (UNKNOWN)</option>
+          <option value="fail_delivery" data-i18n="phoneFaultFail">Falha de entrega (failed)</option>
+          <option value="out_of_order_status" data-i18n="phoneFaultOutOfOrder">Status fora de ordem (read → sent)</option>
+        </select>
+      </label>
+    </div>
+
+    <div id="phone-screen" class="phone-screen"></div>
+
+    <form id="phone-send-form" class="phone-input-bar">
+      <input id="phone-msg-input" data-i18n-placeholder="phoneMessagePlaceholder" placeholder="Escreva como cliente no WhatsApp..." required />
+      <button class="btn btn-wa btn-sm" type="submit" data-i18n="phoneSend">Enviar</button>
+    </form>
+
+    <div id="phone-tools" class="phone-tools">
+      <button id="phone-expire-btn" class="btn btn-secondary btn-sm" data-i18n="phoneExpireWindow" type="button">Expirar Janela 24h</button>
+    </div>
+  </aside>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

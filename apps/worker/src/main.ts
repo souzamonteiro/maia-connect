@@ -1,7 +1,9 @@
+import type { ChannelOutboundTransport } from '@maia/domain';
 import { OllamaGateway } from '@maia/llm';
 import { createLogger } from '@maia/observability';
 import { runMigrations, SqliteDatabase } from '@maia/persistence';
 import { TwilioSandboxTransport, twilioConfig } from '@maia/twilio';
+import { MetaWhatsAppAdapter, resolveMetaWhatsAppConfig } from '@maia/whatsapp';
 import { PollingWorker } from './worker.js';
 
 const logger = createLogger('maia-worker');
@@ -12,6 +14,9 @@ const ollamaBaseUrl = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
 const ollamaModel = process.env.OLLAMA_MODEL ?? 'qwen2.5:3b';
 const ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS ?? 45000);
 const ollamaMaxTokens = Number(process.env.OLLAMA_MAX_TOKENS ?? 512);
+const whatsappMode = process.env.WHATSAPP_MODE ?? 'simulator';
+const apiPort = Number(process.env.PORT ?? 3210);
+const apiHost = process.env.HOST ?? '127.0.0.1';
 
 const sqlite = new SqliteDatabase({ path: sqlitePath });
 runMigrations(sqlite);
@@ -26,16 +31,30 @@ const llm =
       })
     : undefined;
 
-const config = process.env.WHATSAPP_MODE === 'twilio' ? twilioConfig(process.env) : undefined;
+const transports: ChannelOutboundTransport[] = [];
+
+if (whatsappMode === 'twilio') {
+  transports.push(new TwilioSandboxTransport(sqlite, twilioConfig(process.env)));
+} else if (whatsappMode === 'whatsapp' || whatsappMode === 'whatsapp_simulator') {
+  const metaConfig = resolveMetaWhatsAppConfig(process.env, {
+    simulatorMode: whatsappMode === 'whatsapp_simulator',
+    defaultLocalOrigin: `http://${apiHost === '0.0.0.0' ? '127.0.0.1' : apiHost}:${apiPort}`
+  });
+  transports.push(new MetaWhatsAppAdapter(sqlite, metaConfig));
+}
+
 const worker = new PollingWorker(sqlite, {
-  ...(llm && !config ? { llm } : {}),
-  ...(config ? { transports: [new TwilioSandboxTransport(sqlite, config)] } : {})
+  ...(llm ? { llm } : {}),
+  ...(transports.length > 0 ? { transports } : {})
 });
+
 logger.info(
   {
     workerId: worker.workerId,
+    whatsappMode,
     llmProvider,
-    ollamaModel: llmProvider === 'ollama' ? ollamaModel : null
+    ollamaModel: llmProvider === 'ollama' ? ollamaModel : null,
+    transports: transports.map((t) => t.provider)
   },
   'Worker started in SQLite polling mode'
 );

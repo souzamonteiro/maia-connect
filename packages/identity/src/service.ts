@@ -3,7 +3,9 @@ import {
   ConflictError,
   ForbiddenError,
   hasPermission,
+  NotFoundError,
   UnauthorizedError,
+  type Locale,
   type Membership,
   type PermissionAction,
   type Role,
@@ -20,6 +22,18 @@ export interface AuthContext {
   department: string | null;
   email: string;
   displayName: string;
+  locale: Locale;
+}
+
+export interface TenantMemberView {
+  userId: string;
+  email: string;
+  displayName: string;
+  role: Role;
+  department: string | null;
+  active: boolean;
+  locale: Locale;
+  createdAt: string;
 }
 
 export function hashSessionToken(rawToken: string): string {
@@ -105,7 +119,7 @@ export class IdentityService {
     const normalizedEmail = params.email.trim().toLowerCase();
     const row = this.sqlite.db
       .prepare(
-        `SELECT u.id AS user_id, u.email, u.display_name, u.password_hash, u.active AS user_active,
+        `SELECT u.id AS user_id, u.email, u.display_name, u.password_hash, u.active AS user_active, u.locale,
                 m.tenant_id, m.role, m.department, m.active AS membership_active,
                 t.status AS tenant_status
          FROM users u
@@ -150,7 +164,8 @@ export class IdentityService {
         role: row.role as Role,
         department: row.department === null ? null : String(row.department),
         email: String(row.email),
-        displayName: String(row.display_name)
+        displayName: String(row.display_name),
+        locale: (row.locale === 'en' ? 'en' : 'pt-BR') as Locale
       }
     };
   }
@@ -165,7 +180,7 @@ export class IdentityService {
     const row = this.sqlite.db
       .prepare(
         `SELECT s.id AS session_id, s.tenant_id, s.user_id, s.expires_at, s.revoked_at,
-                u.email, u.display_name, u.active AS user_active,
+                u.email, u.display_name, u.active AS user_active, u.locale,
                 m.role, m.department, m.active AS membership_active,
                 t.status AS tenant_status
          FROM sessions s
@@ -196,8 +211,92 @@ export class IdentityService {
       role: row.role as Role,
       department: row.department === null ? null : String(row.department),
       email: String(row.email),
-      displayName: String(row.display_name)
+      displayName: String(row.display_name),
+      locale: (row.locale === 'en' ? 'en' : 'pt-BR') as Locale
     };
+  }
+
+  updateUserLocale(userId: string, locale: Locale): void {
+    this.sqlite.db.prepare(`UPDATE users SET locale = ? WHERE id = ?`).run(locale, userId);
+  }
+
+  listTenantMembers(tenantId: string): TenantMemberView[] {
+    const rows = this.sqlite.db
+      .prepare(
+        `SELECT u.id AS user_id, u.email, u.display_name, u.active AS user_active, u.locale,
+                m.role, m.department, m.active AS membership_active, m.created_at
+         FROM memberships m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.tenant_id = ?
+         ORDER BY m.created_at ASC`
+      )
+      .all(tenantId) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      userId: String(r.user_id),
+      email: String(r.email),
+      displayName: String(r.display_name),
+      role: r.role as Role,
+      department: r.department === null ? null : String(r.department),
+      active: Boolean(r.user_active) && Boolean(r.membership_active),
+      locale: (r.locale === 'en' ? 'en' : 'pt-BR') as Locale,
+      createdAt: String(r.created_at)
+    }));
+  }
+
+  updateTenantMember(params: {
+    tenantId: string;
+    userId: string;
+    role?: Role;
+    department?: string | null;
+    active?: boolean;
+  }): TenantMemberView {
+    return this.sqlite.withImmediateTransaction((db) => {
+      const existing = db
+        .prepare(
+          `SELECT u.id AS user_id, u.email, u.display_name, u.active AS user_active, u.locale,
+                  m.role, m.department, m.active AS membership_active, m.created_at
+           FROM memberships m
+           JOIN users u ON u.id = m.user_id
+           WHERE m.tenant_id = ? AND m.user_id = ?`
+        )
+        .get(params.tenantId, params.userId) as Record<string, unknown> | undefined;
+
+      if (!existing) {
+        throw new NotFoundError('Tenant member not found', 'MEMBER_NOT_FOUND');
+      }
+
+      const nextRole = params.role ?? (existing.role as Role);
+      const nextDept = params.department !== undefined
+        ? params.department
+        : (existing.department === null ? null : String(existing.department));
+      const nextActive = params.active !== undefined
+        ? params.active
+        : Boolean(existing.membership_active);
+
+      db.prepare(
+        `UPDATE memberships SET role = ?, department = ?, active = ?
+         WHERE tenant_id = ? AND user_id = ?`
+      ).run(nextRole, nextDept, nextActive ? 1 : 0, params.tenantId, params.userId);
+
+      if (!nextActive || nextRole !== existing.role) {
+        db.prepare(
+          `UPDATE sessions SET revoked_at = ?
+           WHERE tenant_id = ? AND user_id = ? AND revoked_at IS NULL`
+        ).run(new Date().toISOString(), params.tenantId, params.userId);
+      }
+
+      return {
+        userId: String(existing.user_id),
+        email: String(existing.email),
+        displayName: String(existing.display_name),
+        role: nextRole,
+        department: nextDept,
+        active: Boolean(existing.user_active) && nextActive,
+        locale: (existing.locale === 'en' ? 'en' : 'pt-BR') as Locale,
+        createdAt: String(existing.created_at)
+      };
+    });
   }
 
   revokeSession(sessionId: string): void {

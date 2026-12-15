@@ -11,6 +11,7 @@
     { "path": "../../packages/persistence" },
     { "path": "../../packages/llm" },
     { "path": "../../packages/simulator" },
-    { "path": "../../packages/twilio" }
+    { "path": "../../packages/twilio" },
+    { "path": "../../packages/whatsapp" }
   ]
 }
